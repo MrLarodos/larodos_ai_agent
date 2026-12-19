@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ avatar_name }}</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <div class="header-bar">
+        <h1></h1>
+        <div class="header-right">
+            <select id="model-select" title="Ollama-Modell auswählen"></select>
+            <select id="ctx-select" title="Kontextfenster (num_ctx): Maximale Textmenge (Verlauf, Systemprompt, Dateien), die das Modell gleichzeitig im Gedächtnis hält.">
+                <option value="4096">4K</option>
+                <option value="8192">8K</option>
+                <option value="16384">16K</option>
+                <option value="32768" selected>32K</option>
+                <option value="65536">65K</option>
+            </select>
+            <label class="setting-label" title="Temperatur (0.0–2.0): Steuert die Kreativität der Antworten. Niedrig (0.1–0.3) = sachlich, präzise und konsistent; Hoch (0.7–1.2) = kreativer, aber unberechenbarer.">
+                Temp: <input type="number" id="temp-input" value="" step="0.1" min="0" max="2" style="width: 60px;">
+            </label>
+            <label class="setting-label" title="Top-P / Nucleus Sampling (0.1–1.0): Begrenzt die Wortauswahl auf die wahrscheinlichsten Wörter, deren Gesamtwahrscheinlichkeit diesen Wert erreicht. 0.9 ist der bewährte Standard (schneidet die unwahrscheinlichsten 10 % ab).">
+                Top-P: <input type="number" id="top-p-input" value="" step="0.1" min="0.1" max="1" style="width: 60px;">
+            </label>
+            <label class="setting-label" title="Timeout in Sekunden: Maximale Laufzeit für einzelne Shell-Befehle (CMD) und Websuchen, bevor sie automatisch abgebrochen werden.">
+                Timeout (s): <input type="number" id="timeout-input" value="" step="10" min="10" max="1200" style="width: 65px;">
+            </label>
+
+            <label class="toggle-container" id="think-toggle-container" title="Denkmodus (Reasoning): Aktiviert/deaktiviert natives Thinking beim Modell und blendet den Gedankengang ein oder aus. Nur bei Modellen mit Thinking-Unterstützung aktiv.">
+                <input type="checkbox" id="think-toggle"> Denken
+            </label>
+
+
+            <label class="toggle-container" title="Kommandozeilen-Zugriff (run_command): Erlaubt dem Agenten, Linux-Befehle auf dem Server auszuführen.">
+                <input type="checkbox" id="cmd-toggle" checked> CMD
+            </label>
+            <label class="toggle-container" title="Websuche (search_internet): Erlaubt dem Agenten, aktuelle Informationen im Internet zu suchen.">
+                <input type="checkbox" id="web-toggle" checked> Internet
+            </label>
+            <label class="toggle-container" title="Sound-Effekte für Aktionen und Ereignisse ein-/ausschalten">
+                <input type="checkbox" id="sound-toggle" checked> Sounds
+            </label>
+            <label class="toggle-container" title="System- und Tool-Statusmeldungen im Chat anzeigen oder ausblenden">
+                <input type="checkbox" id="sys-toggle" checked> System
+            </label>
+            <button class="btn-clear" id="btn-clear" title="Chat-Verlauf komplett leeren">🗑️</button>
+        </div>
+    </div>
+
+    <div id="chat-container">
+        <div id="chat-feed"></div>
+        <div id="loading-indicator" class="spinner-ring" style="display: none;"></div>
+    </div>
+
+    <div class="input-area" id="drop-zone">
+        <div id="file-badges" class="file-badges"></div>
+        <div class="input-row">
+            <button class="btn-cam" id="btn-cam" title="Foto mit Webcam aufnehmen">📷</button>
+            <textarea id="task" rows="2" placeholder="Gib einen Auftrag... (Dateien per Drag & Drop oder Copy/Paste einfügen)" autofocus></textarea>
+            <button class="btn-emoji" id="emoji-btn" title="Emoji einfügen">😊</button>
+            <div class="emoji-picker" id="emoji-picker"></div>
+            <button class="btn-send" id="send-btn" title="Nachricht senden (während Generierung: abbrechen)">📨</button>
+            <div class="auto-wrap">
+                <button class="btn-auto" id="auto-btn" title="Auto-Modus: Startet sofort mit dem ersten offenen Todo; nach Abschluss {{ todo_delay_s }}s Pause bis zum nächsten Todo">🤖</button>
+                <span id="auto-countdown" class="auto-countdown"></span>
+            </div>
+            <div class="max-steps-wrap" title="Max. Tool-Schritte pro Durchlauf (5–100)">
+                <button class="max-steps-arrow" title="Erhöhen" aria-label="Max-Schritte erhöhen">
+                    <svg viewBox="0 0 10 7"><path d="M5 0L10 7H0Z" fill="currentColor"/></svg>
+                </button>
+                <input type="number" id="max-steps" class="max-steps-input" min="5" max="100" value="25">
+                <button class="max-steps-arrow" title="Verringern" aria-label="Max-Schritte verringern">
+                    <svg viewBox="0 0 10 7"><path d="M0 0H10L5 7Z" fill="currentColor"/></svg>
+                </button>
+                <label for="max-steps">Max</label>
+            </div>
+        </div>
+    </div>
+
+    <!-- Webcam Modal Lightbox -->
+    <div id="webcam-modal">
+        <div class="webcam-container">
+            <span class="close-modal" id="close-webcam-btn" title="Schließen">×</span>
+            <video id="webcam-video" autoplay playsinline></video>
+            <button class="btn-capture" id="btn-capture">📸 Klick! Foto anhängen</button>
+            <canvas id="webcam-canvas" style="display:none;"></canvas>
+        </div>
+    </div>
+
+    <script src="/app.js"></script>
+</body>
+</html>

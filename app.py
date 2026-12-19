@@ -1,0 +1,986 @@
+#!/usr/bin/env python3
+from flask import Flask, request, render_template_string, jsonify, send_file, send_from_directory
+import subprocess, os, json, html, re, uuid, base64, datetime, time, difflib, tempfile
+from ai_call import call_ai
+
+app = Flask(__name__)
+
+# --- Zentrale App-Konfiguration ---
+def _read_setting(path, default=""):
+    """Liest eine einzelne Einstellung aus einer .md-Datei (erste Nicht-Leerzeile)."""
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        return line.strip()
+    except Exception:
+        pass
+    return default
+
+USER_NAME = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "username.md"), "User")
+TODO_DELAY_MS = 30000          # Pause nach abgeschlossenem Todo (30 Sekunden)
+FREIZEIT_DELAY_MS = 300000     # Pause im Freizeitmodus bei 0 Todos (5 Minuten)
+LOOP_REPEAT_THRESHOLD = 3      # Ab X identischen Tool-Calls in Folge Loop-Alarm auslösen
+
+# --- Kontext- & Komprimierungs-Konfiguration ---
+SUMMARY_THRESHOLD = 0.75       # Ab 75 % Kontext-Auslastung automatisch komprimieren
+SUMMARY_KEEP_RECENT = 8        # Anzahl der neuesten Nachrichten, die im Original bleiben
+TOOL_OUTPUT_MIN_CHARS = 2000   # Mindestlänge für Tool-Outputs trotz dynamischem Limit
+TOOL_OUTPUT_MAX_SHARE = 0.25   # Max. Anteil des freien Rest-Kontexts pro Tool-Output
+
+AVATAR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "avatar")
+os.makedirs(AVATAR_DIR, exist_ok=True)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
+AUTO_LOG = os.path.join(BASE_DIR, "auto.log")
+auto_active = False
+last_activity = datetime.datetime.now()
+
+chat_history = []
+history_summary = ""
+last_prompt_tokens = 0
+last_history_len = 0
+
+TOOLS_DIR = os.path.join(BASE_DIR, "tools")
+
+
+def load_tool_modules():
+    """Laedt zur Laufzeit alle Tool-Module aus dem Ordner tools/.
+    Jedes Tool ist eine separate .py-Datei mit SCHEMA, RUNNING_LABEL,
+    DONE_LABEL, CONDITIONAL (None|'cmd'|'web') und execute(args, ctx).
+    Optional: status_detail(args) fuer eine individuelle Statusmeldung.
+    CLI-Hilfsskripte ohne SCHEMA (z.B. suche_im_internet.py) werden still uebersprungen."""
+    modules = {}
+    if not os.path.isdir(TOOLS_DIR):
+        return modules
+    import importlib.util
+    for fname in sorted(os.listdir(TOOLS_DIR)):
+        if not fname.endswith(".py") or fname.startswith("_"):
+            continue
+        mod_name = "tools_" + fname[:-3]
+        try:
+            spec = importlib.util.spec_from_file_location(mod_name, os.path.join(TOOLS_DIR, fname))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            if not hasattr(mod, "SCHEMA"):
+                continue  # CLI-Hilfsskript ohne SCHEMA -> kein Tool-Modul
+            fn_name = mod.SCHEMA["function"]["name"]
+            modules[fn_name] = mod
+        except Exception as e:
+            log_auto(f"Tool '{fname}' konnte nicht geladen werden: {e}")
+    return modules
+
+
+def load_config():
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {"max_steps": 25}
+
+
+def save_config(cfg):
+    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2)
+
+
+def log_auto(msg):
+    now = datetime.datetime.now().strftime("%d.%m.%Y - %H:%M Uhr")
+    try:
+        with open(AUTO_LOG, "a", encoding="utf-8") as f:
+            f.write(f"- {now}: {msg}\n")
+    except Exception as e:
+        print(f"auto.log Fehler: {e}")
+
+
+
+
+def read_file(filepath):
+    try:
+        if os.path.exists(filepath):
+            with open(filepath, "r", encoding="utf-8") as f:
+                content = f.read().strip()
+                return content if content else "Keine Einträge vorhanden."
+    except Exception:
+        pass
+    return "Keine Einträge vorhanden."
+
+
+def append_file(filepath, text):
+    try:
+        with open(filepath, "a", encoding="utf-8") as f:
+            f.write(f"- {text}\n")
+    except Exception:
+        pass
+
+
+def write_file(filepath, text):
+    try:
+        with open(filepath, "w", encoding="utf-8") as f:
+            f.write(text)
+    except Exception:
+        pass
+
+
+def archive_done_todos():
+    """Verschiebt erledigte Todos ([-] oder [x]) aus todos.md nach archive/todos_archiv.md."""
+    try:
+        with open("todos.md", "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except Exception:
+        return 0
+    done = [l for l in lines if re.match(r"\s*-\s*\[[xX-]\]\s*", l)]
+    if not done:
+        return 0
+    remaining = [l for l in lines if not re.match(r"\s*-\s*\[[xX-]\]\s*", l)]
+    os.makedirs("archive", exist_ok=True)
+    now = datetime.datetime.now().strftime("%d.%m.%Y %H:%M")
+    try:
+        with open("archive/todos_archiv.md", "a", encoding="utf-8") as f:
+            f.write(f"\n## Archiviert am {now} ({len(done)} erledigte Todos)\n")
+            f.writelines(done)
+        with open("todos.md", "w", encoding="utf-8") as f:
+            f.writelines(remaining)
+        log_auto(f"Todos-Archivierung: {len(done)} erledigte Todos nach archive/todos_archiv.md verschoben.")
+    except Exception as e:
+        log_auto(f"Todos-Archivierung FEHLGESCHLAGEN: {e}")
+        return 0
+    return len(done)
+
+
+def load_avatar_states():
+    states = {}
+    try:
+        if os.path.exists("avatar_states.md"):
+            with open("avatar_states.md", "r", encoding="utf-8") as f:
+                for line in f:
+                    match = re.search(r'"([^"]+)"\s*:\s*"([^"]+)"', line)
+                    if match:
+                        states[match.group(1)] = match.group(2)
+    except Exception:
+        pass
+
+    if not states:
+        states = {"neutral": "Ausgeglichener Standardzustand"}
+
+    return states
+
+
+def get_avatar_context():
+    states = load_avatar_states()
+    states_list = "\n".join([f"- {state}: {desc}" for state, desc in states.items()])
+    return f"""Bilder liegen im Ordner 'avatar/<zustand>.png'.
+Wähle für jede deiner Antworten stets genau einen passenden Zustand aus dieser Liste:
+{states_list}
+
+HARTE REGEL: Du darfst NUR die exakt aufgeführten Zustände aus der Liste verwenden. Erfinde KEINE eigenen Zustände und verwende KEINE Synonyme oder Varianten (z.B. nicht 'confirming', 'error_occured', 'success_state' o.ä.). Die Liste ist vollständig und final. Wenn du unsicher bist, welchen Zustand du wählen sollst, nutze IMMER 'neutral'. Prüfe vor dem Senden: Steht der Zustand exakt so in der Liste?
+
+ANWEISUNG: Schreibe ganz an den Anfang deiner allerersten Antwortzeile immer das Tag [avatar:<zustand>] (z. B. [avatar:thinking] oder [avatar:coding])."""
+
+
+def get_sonstiges_context():
+    now = datetime.datetime.now()
+    quarter = (now.month - 1) // 3 + 1
+    weekdays = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+    weekday = weekdays[now.weekday()]
+    kw = now.isocalendar()[1]
+
+    return f"""Aktuelles Datum: {now.strftime("%d.%m.%Y")}
+Aktuelle Uhrzeit: {now.strftime("%H:%M:%S")} Uhr
+Wochentag: {weekday}
+Kalenderwoche: KW {kw}
+Quartal: Q{quarter}"""
+
+
+def get_system_prompt(use_cmd, use_web, summary=""):
+    avatar_name = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "name.md"), "KI")
+    soul_content = read_file("soul.md")
+    role_content = read_file("role.md")
+    rules_content = read_file("rules.md")
+    user_content = read_file("user.md")
+    todo_content = read_file("todos.md")
+    skill_content = read_file("tools.md")
+    scratchpad_content = read_file("scratchpad.md")
+    avatar_context = get_avatar_context()
+    sonstiges_context = get_sonstiges_context()
+
+    tool_status = ""
+    if not use_cmd or not use_web:
+        tool_status = "\n--- WICHTIGE SYSTEM-EINSCHRÄNKUNGEN FÜR DIESE ANFRAGE ---\n"
+        if not use_cmd:
+            tool_status += "ACHTUNG: Dir steht AKTUELL KEIN Kommandozeilen-Zugriff zur Verfügung. Das Tool 'run_command' existiert in dieser Session NICHT. Plane andere Wege.\n"
+        if not use_web:
+            tool_status += "ACHTUNG: Dir steht AKTUELL KEIN Internetzugang zur Verfügung. Das Tool 'search_internet' existiert in dieser Session NICHT. Nutze nur dein lokales Wissen.\n"
+
+    summary_block = ""
+    if summary:
+        summary_block = f"""
+--- ZUSAMMENFASSUNG DES BISHERIGEN GESPRÄCHSVERLAUFS ---
+{summary}
+"""
+
+    return f"""
+--- DEIN NAME (name.md) ---
+{avatar_name}
+
+--- DEINE ROLLE (role.md) ---
+{role_content}
+
+--- DEINE ZIELE ---
+DEIN ZIEL: Beantworte die Fragen von {USER_NAME} oder erfülle Aufträge auf Deinem Server.
+WICHTIG: Du bist nun an ein striktes Tool-Calling-Framework gebunden. Du darfst Aktionen NUR über die bereitgestellten JSON-Tools ausführen.
+{tool_status}
+
+NEUE AGENTEN-REGELN (WICHTIG):
+1. ATOMIC STEPS: Führe immer nur 1-2 zusammenhängende Befehle pro Schritt aus. Plane keine riesigen Skripte auf einmal in einem einzigen Tool-Call.
+2. VERIFIKATION: Glaube nicht blind an Erfolg. Wenn du eine Datei änderst oder erstellst, prüfe danach immer mit 'cat' oder 'ls', ob das Ergebnis korrekt ist.
+3. SELBSTKORREKTUR: Wenn ein Befehl fehlschlägt (FEHLER im Output), analysiere den Fehler und versuche einen anderen Weg. Gib nicht auf.
+4. SCRATCHPAD NUTZEN: Nutze das Tool 'update_scratchpad', um komplexe Pläne, Zwischenschritte oder den Status offener Aufgaben auszulagern. So vergisst du deine Strategie nicht.
+
+--- DEINE SEELE (soul.md) ---
+{soul_content}
+
+--- DEINE REGELN (rules.md) ---
+{rules_content}
+
+--- FAKTEN ÜBER {USER_NAME.upper()} (user.md) ---
+{user_content}
+
+--- DEINE OFFENEN AUFGABEN (todos.md) ---
+{todo_content}
+
+--- DEIN ARBEITSGEDÄCHTNIS / SCRATCHPAD (scratchpad.md) ---
+{scratchpad_content}
+
+--- DEINE SKILL-TOOLS ---
+{skill_content}
+
+--- AVATAR-SYSTEM ---
+{avatar_context}
+
+--- SONSTIGES ---
+{sonstiges_context}
+{summary_block}"""
+
+
+# --- Hilfsfunktionen für Kontext-Schätzung, Komprimierung & Tool-Limit ---
+
+def estimate_tokens(text):
+    if not text:
+        return 0
+    return max(1, int(len(text) / 3.5))
+
+
+def estimate_message_tokens(msg):
+    total = estimate_tokens(msg.get("content", "")) + 6
+    if msg.get("thinking"):
+        total += estimate_tokens(msg["thinking"])
+    if msg.get("tool_calls"):
+        total += estimate_tokens(json.dumps(msg["tool_calls"], ensure_ascii=False))
+    if msg.get("images"):
+        total += len(msg["images"]) * 1000
+    return total
+
+
+def estimate_messages_tokens(msgs, tools_list):
+    total = sum(estimate_message_tokens(m) for m in msgs)
+    if tools_list:
+        total += estimate_tokens(json.dumps(tools_list, ensure_ascii=False))
+    return total
+
+
+def estimate_current_tokens(msgs, tools_list):
+    """Nutzt den letzten exakten Ollama-Wert plus Schätzung für neu angehängte Nachrichten."""
+    if last_prompt_tokens > 0 and len(chat_history) >= last_history_len:
+        added = chat_history[last_history_len:]
+        return last_prompt_tokens + sum(estimate_message_tokens(m) for m in added)
+    return estimate_messages_tokens(msgs, tools_list)
+
+
+def find_clean_split_index(history, keep_recent):
+    """Findet eine saubere Schnittstelle, ohne Tool-Antworten von ihren Tool-Calls zu trennen."""
+    if len(history) <= keep_recent:
+        return 0
+    idx = len(history) - keep_recent
+    while idx > 0 and history[idx].get("role") == "tool":
+        idx -= 1
+    return idx
+
+
+def format_messages_for_summary(msgs):
+    lines = []
+    for m in msgs:
+        role = m.get("role", "unknown")
+        content = (m.get("content") or "").strip()
+        if role == "user":
+            lines.append(f"{USER_NAME}: {content}")
+        elif role == "assistant":
+            tc_names = [tc.get("function", {}).get("name", "") for tc in (m.get("tool_calls") or [])]
+            tc_info = f" [Tools: {', '.join(n for n in tc_names if n)}]" if tc_names else ""
+            clean_content = re.sub(r'\[avatar:[a-zA-Z0-9_.-]+\]\s*', '', content).replace(';P', '😜').strip()
+            lines.append(f"Assistent{tc_info}: {clean_content}".strip())
+        elif role == "tool":
+            snippet = content[:800] + (" [...]" if len(content) > 800 else "")
+            lines.append(f"Tool-Ergebnis: {snippet}")
+    return "\n".join(lines)
+
+
+def truncate_tool_output(feedback, current_tokens, ctx_limit):
+    """Kürzt übergroße Tool-Outputs dynamisch anhand des freien Kontext-Restbudgets."""
+    free_tokens = max(0, ctx_limit - current_tokens)
+    max_chars = max(TOOL_OUTPUT_MIN_CHARS, int(free_tokens * 3.5 * TOOL_OUTPUT_MAX_SHARE))
+    if len(feedback) <= max_chars:
+        return feedback
+    head = int(max_chars * 0.8)
+    tail = max_chars - head
+    omitted = len(feedback) - max_chars
+    return f"{feedback[:head]}\n\n[... {omitted} Zeichen wegen Kontext-Limit gekürzt ...]\n\n{feedback[-tail:]}"
+
+
+def load_ui_html():
+    """Lädt ui.html dynamisch pro Request."""
+    ui_path = os.path.join(os.path.dirname(__file__), "app_ui", "ui.html")
+    with open(ui_path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def load_asset(name):
+    """Lädt eine Asset-Datei (app.js, style.css) dynamisch pro Request."""
+    path = os.path.join(os.path.dirname(__file__), "app_ui", name)
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+@app.route('/wallpaper.jpeg')
+def serve_wallpaper():
+    resp = send_file(os.path.join(os.path.dirname(__file__), "app_ui", "wallpaper.jpeg"), mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "no-cache, max-age=0"
+    return resp
+
+
+@app.route('/style.css')
+def serve_style_css():
+    resp = send_file(os.path.join(os.path.dirname(__file__), "app_ui", "style.css"), mimetype="text/css")
+    resp.headers["Cache-Control"] = "no-cache, max-age=0"
+    return resp
+
+
+@app.route('/app.js')
+def serve_app_js():
+    # app.js enthält Jinja2-Template-Variablen und wird pro Request gerendert
+    return app.response_class(
+        render_template_string(load_asset("app.js"), **ui_template_context()),
+        mimetype="application/javascript",
+        headers={"Cache-Control": "no-cache, max-age=0"}
+    )
+
+
+def ui_template_context():
+    """Gemeinsame Template-Kontextdaten für ui.html und app.js."""
+    avatar_name = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "name.md"), "KI")
+    ai_cfg = call_ai("config")
+    return {
+        "avatar_name": avatar_name,
+        "user_name": USER_NAME,
+        "todo_delay_ms": TODO_DELAY_MS,
+        "todo_delay_s": TODO_DELAY_MS // 1000,
+        "default_model": ai_cfg["default_model"],
+        "default_temperature": ai_cfg["default_temperature"],
+        "default_top_p": ai_cfg["default_top_p"],
+        "default_timeout": ai_cfg["default_chat_timeout"],
+    }
+
+
+@app.route('/')
+def index():
+    return render_template_string(load_ui_html(), **ui_template_context())
+
+
+@app.route('/models', methods=['GET'])
+def get_models():
+    return jsonify(call_ai("models"))
+
+
+@app.route('/model_info', methods=['GET'])
+def get_model_info():
+    model = request.args.get('model', '').strip()
+    return jsonify(call_ai("model_info", model=model))
+
+
+
+@app.route('/avatar/<filename>', methods=['GET'])
+def get_avatar(filename):
+    if ".." in filename or "/" in filename:
+        return "Invalid path", 400
+    valid_states = set(load_avatar_states().keys())
+    state_name = filename.replace(".png", "")
+    if state_name not in valid_states:
+        matches = difflib.get_close_matches(state_name, valid_states, n=1, cutoff=0.8)
+        if matches:
+            state_name = matches[0]
+            filename = state_name + ".png"
+        else:
+            state_name = "neutral"
+            filename = "neutral.png"
+    return send_from_directory(AVATAR_DIR, filename)
+
+
+
+@app.route('/clear', methods=['POST'])
+def clear_history():
+    global chat_history, history_summary, last_prompt_tokens, last_history_len
+    chat_history = []
+    history_summary = ""
+    last_prompt_tokens = 0
+    last_history_len = 0
+    return jsonify({"status": "ok"})
+
+
+@app.route('/stop', methods=['POST'])
+def stop_generation():
+    global chat_history
+    chat_history.append({"role": "user", "content": "Systemhinweis: Der User hat den Vorgang hart abgebrochen."})
+    return jsonify({"status": "ok"})
+
+
+@app.route("/auto/config", methods=["GET", "POST"])
+def auto_config():
+    global auto_active
+    cfg = load_config()
+    if request.method == "POST":
+        data = request.json or {}
+        if "active" in data:
+            new_active = bool(data.get("active", False))
+            if new_active != auto_active:
+                auto_active = new_active
+                log_auto("Auto-Modus aktiviert (per Frontend-Toggle)." if auto_active else "Auto-Modus deaktiviert (per Frontend-Toggle).")
+        if "max_steps" in data:
+            try:
+                cfg["max_steps"] = max(5, min(100, int(data["max_steps"])))
+                save_config(cfg)
+            except Exception:
+                pass
+        archive_done_todos()
+    return jsonify({"max_steps": cfg.get("max_steps", 25), "active": auto_active})
+
+
+@app.route("/auto/next", methods=["POST"])
+def auto_next():
+    """Archiviert erledigte Todos und liefert das nächste offene Todo an das Frontend."""
+    global last_activity
+    last_activity = datetime.datetime.now()
+    archive_done_todos()
+    todo_content = read_file("todos.md")
+    m = re.search(r"-\s*\[\s*\]\s*(.+)", todo_content)
+    if not m:
+        return jsonify({
+            "status": "freizeit",
+            "delay_ms": FREIZEIT_DELAY_MS,
+            "prompt": "🤖 Autobot: 0 Todos. Freizeit-Modus aktiviert. Was möchtest du tun? Denken? Träumen? Lernen? Aufräumen? Recherchieren? Oder einfach da sein?",
+        })
+    todo_text = m.group(1).strip()
+    log_auto(f"Auto-Modus: Todo an Frontend geliefert: {todo_text}")
+    prompt = f"AUTO-MODUS: Bearbeite NUR dieses offene Todo aus todos.md: {todo_text}. Nutze die vorhandenen Tools, arbeite atomar und melde das Ergebnis kurz."
+    return jsonify({"status": "todo", "delay_ms": TODO_DELAY_MS, "todo": todo_text, "prompt": prompt})
+
+
+RELOAD_FLAG_FILE = os.path.join(BASE_DIR, "reload.flag")
+
+
+@app.route("/reload/check", methods=["GET"])
+def reload_check():
+    """Frontend pollt hier: Wenn ein Reload-Flag gesetzt ist, wird es gelesen und zurückgesetzt."""
+    val = 0
+    try:
+        with open(RELOAD_FLAG_FILE) as f:
+            val = int(f.read().strip() or 0)
+    except (FileNotFoundError, ValueError):
+        val = 0
+    if val > 0:
+        try:
+            os.remove(RELOAD_FLAG_FILE)
+        except OSError:
+            pass
+        return jsonify({"reload": val})
+    return jsonify({"reload": 0})
+
+
+@app.route("/reload/set", methods=["POST"])
+def reload_set():
+    """Die KI setzt das Reload-Flag (in Sekunden) nach einem App-Update."""
+    data = request.json or {}
+    try:
+        val = int(data.get("seconds", 0))
+    except (ValueError, TypeError):
+        val = 0
+    val = max(0, min(val, 86400))
+    if val > 0:
+        with open(RELOAD_FLAG_FILE, "w") as f:
+            f.write(str(val))
+    else:
+        try:
+            os.remove(RELOAD_FLAG_FILE)
+        except OSError:
+            pass
+    return jsonify({"reload": val})
+
+
+AUTOMODE_FLAG_FILE = os.path.join(BASE_DIR, "automode.flag")
+
+
+@app.route("/auto/resume/set", methods=["POST"])
+def auto_resume_set():
+    """Die KI setzt das Flag: Nach dem nächsten Frontend-Reload (oder nach Delay) soll der Auto-Modus aktiv sein."""
+    data = request.json or {}
+    mode = data.get("mode", "reload")
+    try:
+        seconds = int(data.get("seconds", 0))
+    except (ValueError, TypeError):
+        seconds = 0
+    seconds = max(0, min(seconds, 86400))
+    with open(AUTOMODE_FLAG_FILE, "w") as f:
+        json.dump({"mode": mode, "seconds": seconds}, f)
+    return jsonify({"automode_on": True, "mode": mode, "seconds": seconds})
+
+
+@app.route("/auto/resume/check", methods=["GET"])
+def auto_resume_check():
+    """Frontend pollt hier: Wenn das Flag gesetzt ist, wird es gelesen und gelöscht; Auto-Modus aktivieren."""
+    try:
+        with open(AUTOMODE_FLAG_FILE) as f:
+            data = json.load(f)
+        poll = request.args.get("poll") == "1"
+        if poll and data.get("mode", "reload") == "reload":
+            return jsonify({"automode_on": False, "mode": "reload", "seconds": 0})
+        os.remove(AUTOMODE_FLAG_FILE)
+        return jsonify({"automode_on": True, "mode": data.get("mode", "reload"), "seconds": int(data.get("seconds", 0))})
+    except (FileNotFoundError, ValueError):
+        return jsonify({"automode_on": False, "mode": "reload", "seconds": 0})
+
+
+AUTOMODE_STOP_FLAG_FILE = os.path.join(BASE_DIR, "automode_stop.flag")
+
+
+@app.route("/auto/stop/set", methods=["POST"])
+def auto_stop_set():
+    """Die KI beendet den Auto-Modus proaktiv: Das Frontend schaltet beim nächsten Poll ab."""
+    with open(AUTOMODE_STOP_FLAG_FILE, "w") as f:
+        f.write(str(int(time.time())))
+    return jsonify({"stop": True})
+
+
+@app.route("/auto/stop/check", methods=["GET"])
+def auto_stop_check():
+    """Frontend pollt hier: Wenn das Stop-Flag gesetzt ist, wird es gelesen und gelöscht."""
+    try:
+        with open(AUTOMODE_STOP_FLAG_FILE) as f:
+            f.read()
+        os.remove(AUTOMODE_STOP_FLAG_FILE)
+        return jsonify({"stop": True})
+    except (FileNotFoundError, OSError):
+        return jsonify({"stop": False})
+
+
+@app.route('/run', methods=['POST'])
+def run():
+    global chat_history, last_activity
+    last_activity = datetime.datetime.now()
+    data = request.json or {}
+    ai_cfg = call_ai("config")
+
+    selected_model = data.get('model') or ai_cfg["default_model"]
+    try:
+        selected_ctx = int(data.get('context', ai_cfg["default_context"]))
+    except (ValueError, TypeError):
+        selected_ctx = ai_cfg["default_context"]
+    selected_temp = data.get('temperature', ai_cfg["default_temperature"])
+    try:
+        selected_top_p = float(data.get('top_p', ai_cfg["default_top_p"]))
+    except (ValueError, TypeError):
+        selected_top_p = ai_cfg["default_top_p"]
+    try:
+        selected_timeout = int(data.get('timeout', ai_cfg["default_chat_timeout"]))
+    except (ValueError, TypeError):
+        selected_timeout = ai_cfg["default_chat_timeout"]
+
+    use_think = data.get('think', None)
+    think_supported = bool(data.get('think_supported', False))
+    use_cmd = data.get('use_cmd', False)
+    use_web = data.get('use_web', False)
+    is_auto = bool(data.get('auto', False))
+
+
+    task_text = data.get('task', '')
+    files_data = data.get('files', [])
+    images = []
+
+    for f in files_data:
+        safe_name = os.path.basename(f.get('name', 'upload.bin'))
+        b64_data = f.get('data')
+
+        if f.get('isImage'):
+            images.append(b64_data)
+        else:
+            unique_name = f"{uuid.uuid4().hex[:8]}_{safe_name}"
+            save_path = os.path.join(tempfile.gettempdir(), unique_name)
+            try:
+                with open(save_path, "wb") as out:
+                    out.write(base64.b64decode(b64_data))
+                sys_note = f"\n\n[Systemhinweis: Der User hat die Datei '{safe_name}' hochgeladen. Sie wurde unter '{save_path}' gespeichert.]"
+                task_text = task_text + sys_note if task_text else sys_note.strip()
+            except Exception as e:
+                task_text += f"\n\n[Systemhinweis: Fehler beim Speichern der Datei '{safe_name}': {str(e)}]"
+
+    # Autobot-Absender kennzeichnen (gilt für Todo- UND Freizeit-Modus)
+    if is_auto or task_text.startswith("AUTO-MODUS:") or task_text.startswith("🤖 Autobot:"):
+        task_text = (
+            f"[AUTOBOT-ABSENDER: Diese Nachricht kam vom Autobot/Auto-Modus. "
+            f"{USER_NAME} hat nicht gesprochen. KEINE Rückfragen stellen – alles selbstständig entscheiden.]\n\n"
+            f"{task_text}"
+        )
+
+    user_msg = {"role": "user", "content": task_text if task_text.strip() else "Dateiupload."}
+    if images:
+        user_msg["images"] = images
+    chat_history.append(user_msg)
+
+    tool_modules = load_tool_modules()
+    tools = []
+    for _tname, _mod in tool_modules.items():
+        _cond = getattr(_mod, "CONDITIONAL", None)
+        if _cond == "cmd" and not use_cmd:
+            continue
+        if _cond == "web" and not use_web:
+            continue
+        tools.append(_mod.SCHEMA)
+
+    tool_ctx = {
+        "timeout": selected_timeout,
+        "read_file": read_file,
+        "write_file": write_file,
+        "append_file": append_file,
+        "archive_done_todos": archive_done_todos,
+        "todos_path": os.path.join(BASE_DIR, "todos.md"),
+        "scratchpad_path": os.path.join(BASE_DIR, "scratchpad.md"),
+        "memory_path": os.path.join(BASE_DIR, "memory.md"),
+        "rules_path": os.path.join(BASE_DIR, "rules.md"),
+        "user_path": os.path.join(BASE_DIR, "user.md"),
+    }
+
+    def generate():
+        global chat_history, history_summary, last_prompt_tokens, last_history_len
+        max_steps = load_config().get("max_steps", 25)
+        step = 0
+        last_tool_sig = None
+        same_tool_count = 0
+        loop_aborted = False
+
+        # System-Prompt EINMAL vor der Schleife bauen, damit der Ollama KV-Cache bei Tool-Schritten intakt bleibt
+        system_prompt = get_system_prompt(use_cmd, use_web, history_summary)
+        messages = [{"role": "system", "content": system_prompt}] + list(chat_history)
+        step_thinking_tokens = 0
+
+        try:
+            while step < max_steps:
+                step += 1
+
+                # --- Dynamische Kontext-Prüfung & Komprimierung ---
+                current_tokens = estimate_current_tokens(messages, tools)
+                threshold_tokens = int(selected_ctx * SUMMARY_THRESHOLD)
+
+                if current_tokens >= threshold_tokens:
+                    split_idx = find_clean_split_index(chat_history, SUMMARY_KEEP_RECENT)
+                    if split_idx > 0:
+                        pct = min(99, int((current_tokens / max(1, selected_ctx)) * 100))
+                        comp_id = uuid.uuid4().hex[:8]
+                        yield json.dumps({
+                            "type": "compress_status",
+                            "id": comp_id,
+                            "text": f"📦 Kontext bei {pct}% – Verlauf wird komprimiert…",
+                            "active": True,
+                        }) + "\n"
+
+                        to_compress = chat_history[:split_idx]
+                        summary_sys = (
+                            "Du bist ein präziser Zusammenfasser für einen KI-Assistenten-Verlauf. "
+                            "Fasse den bisherigen Gesprächsverlauf kompakt, sachlich und auf Deutsch zusammen. "
+                            "Behalte alle wichtigen Fakten, Entscheidungen, Dateipfade, Befehle, offenen Probleme "
+                            "und den aktuellen Arbeitsstand bei. Lass Smalltalk und unwichtige Details weg."
+                        )
+                        parts = []
+                        if history_summary:
+                            parts.append(f"BISHERIGE ZUSAMMENFASSUNG:\n{history_summary}")
+                        parts.append(f"NEUE NACHRICHTEN ZUM EINARBEITEN:\n{format_messages_for_summary(to_compress)}")
+                        summary_messages = [
+                            {"role": "system", "content": summary_sys},
+                            {"role": "user", "content": "\n\n".join(parts)},
+                        ]
+
+                        t0 = time.perf_counter()
+                        new_summary = ""
+                        comp_error = None
+                        comp_stream = call_ai(
+                            "chat",
+                            messages=summary_messages,
+                            model=selected_model,
+                            tools=None,
+                            context=selected_ctx,
+                            temperature=0.1,
+                            top_p=0.9,
+                            think=False,
+                            think_supported=think_supported,
+                            has_images=False,
+                            timeout=selected_timeout,
+                        )
+                        for ev in comp_stream:
+                            if ev.get("type") == "done":
+                                new_summary = (ev.get("content") or "").strip()
+                            elif ev.get("type") == "error":
+                                comp_error = ev.get("message", "Unbekannter Fehler")
+                                break
+                        comp_dur = round(time.perf_counter() - t0, 1)
+
+                        if new_summary and not comp_error:
+                            history_summary = new_summary
+                            chat_history = chat_history[split_idx:]
+                            last_prompt_tokens = 0
+                            last_history_len = 0
+                            step_thinking_tokens = 0
+                            system_prompt = get_system_prompt(use_cmd, use_web, history_summary)
+                            messages = [{"role": "system", "content": system_prompt}] + list(chat_history)
+                            current_tokens = estimate_messages_tokens(messages, tools)
+                            dur_str = str(comp_dur).replace(".", ",")
+                            yield json.dumps({
+                                "type": "compress_status",
+                                "id": comp_id,
+                                "text": f"📦 Verlauf komprimiert ({len(to_compress)} Nachrichten → Zusammenfassung, {dur_str} s)",
+                                "active": False,
+                            }) + "\n"
+                        else:
+                            yield json.dumps({
+                                "type": "compress_status",
+                                "id": comp_id,
+                                "text": f"⚠️ Komprimierung fehlgeschlagen ({comp_error or 'leere Antwort'}) – fahre unkomprimiert fort.",
+                                "active": False,
+                            }) + "\n"
+
+                full_content = ""
+                full_thinking = ""
+                assembled_tool_calls = []
+                had_error = False
+                turn_prompt_tokens = 0
+                turn_eval_tokens = 0
+
+                stream = call_ai(
+                    "chat",
+                    messages=messages,
+                    model=selected_model,
+                    tools=tools,
+                    context=selected_ctx,
+                    temperature=selected_temp,
+                    top_p=selected_top_p,
+                    think=use_think,
+                    think_supported=think_supported,
+                    has_images=bool(images),
+                    timeout=selected_timeout,
+                )
+
+                for event in stream:
+                    ev_type = event.get("type")
+                    if ev_type == "error":
+                        had_error = True
+                        err_msg = html.escape(event.get("message", "Unbekannter API Fehler."))
+                        yield json.dumps({"type": "system", "html": f'<div class="msg-wrapper system-wrapper"><div class="msg system">{err_msg}</div></div>'}) + "\n"
+                        break
+                    elif ev_type == "started":
+                        yield json.dumps({"type": "start_msg"}) + "\n"
+                    elif ev_type == "thinking":
+                        yield json.dumps({"type": "thinking", "text": event["text"]}) + "\n"
+                    elif ev_type == "token":
+                        yield json.dumps({"type": "token", "text": event["text"]}) + "\n"
+                    elif ev_type == "stats":
+                        yield json.dumps({
+                            "type": "stats",
+                            "tps": event.get("tps"),
+                            "tokens": event.get("tokens"),
+                            "final": False,
+                        }) + "\n"
+                    elif ev_type == "done":
+                        full_content = event.get("content", "")
+                        full_thinking = event.get("thinking", "")
+                        assembled_tool_calls = event.get("tool_calls", [])
+                        stats = event.get("stats") or {}
+                        turn_prompt_tokens = stats.get("prompt_tokens") or 0
+                        turn_eval_tokens = stats.get("tokens") or 0
+                        if stats.get("tps") is not None:
+                            yield json.dumps({
+                                "type": "stats",
+                                "tps": stats.get("tps"),
+                                "tokens": turn_eval_tokens,
+                                "duration_s": stats.get("duration_s"),
+                                "prompt_tokens": turn_prompt_tokens,
+                                "context_limit": selected_ctx,
+                                "final": True,
+                            }) + "\n"
+
+                if had_error:
+                    break
+
+                # Innerhalb des laufenden Auftrags bleibt thinking in 'messages' erhalten (kein Fadenverlust bei Tool-Schleifen).
+                # In 'chat_history' für spätere Runden wird thinking weggelassen, um den Kontext schlank zu halten.
+                step_msg = {"role": "assistant", "content": full_content}
+                if full_thinking:
+                    step_msg["thinking"] = full_thinking
+                    step_thinking_tokens += estimate_tokens(full_thinking)
+                if assembled_tool_calls:
+                    step_msg["tool_calls"] = assembled_tool_calls
+
+                history_msg = {"role": "assistant", "content": full_content}
+                if assembled_tool_calls:
+                    history_msg["tool_calls"] = assembled_tool_calls
+
+                messages.append(step_msg)
+                chat_history.append(history_msg)
+
+                if turn_prompt_tokens > 0:
+                    last_prompt_tokens = turn_prompt_tokens + turn_eval_tokens
+                    last_history_len = len(chat_history)
+                    current_tokens = last_prompt_tokens
+
+                visible_text = re.sub(r'\[avatar:[a-zA-Z0-9_.-]+\]\s*', '', full_content).replace(';P', '😜').strip()
+
+                if not full_content and not full_thinking and not assembled_tool_calls:
+                    yield json.dumps({"type": "msg_status", "text": "⚠️ Keine Antwort", "active": False}) + "\n"
+                    yield json.dumps({"type": "system", "html": '<div class="msg-wrapper system-wrapper"><div class="msg system">⚠️ Keine Antwort der KI. Loop abgebrochen.</div></div>'}) + "\n"
+                    break
+
+                if not assembled_tool_calls:
+                    if not visible_text:
+                        status_fallback = "💭 Nur Gedankengang" if full_thinking else "⚠️ Keine Antwort"
+                        yield json.dumps({"type": "msg_status", "text": status_fallback, "active": False}) + "\n"
+
+
+                    break
+
+                # --- Loop-Detection: identische Tool-Calls in Folge erkennen ---
+                normalized_calls = []
+                for tc in assembled_tool_calls:
+                    fn = tc.get("function", {})
+                    tc_name = fn.get("name", "")
+                    tc_args = fn.get("arguments", {})
+                    if isinstance(tc_args, str):
+                        try:
+                            tc_args = json.loads(tc_args)
+                        except Exception:
+                            pass
+                    normalized_calls.append({"name": tc_name, "arguments": tc_args})
+
+                current_tool_sig = json.dumps(normalized_calls, sort_keys=True, ensure_ascii=False)
+                if current_tool_sig == last_tool_sig:
+                    same_tool_count += 1
+                else:
+                    last_tool_sig = current_tool_sig
+                    same_tool_count = 1
+
+                if same_tool_count >= LOOP_REPEAT_THRESHOLD:
+                    tool_names = ", ".join(dict.fromkeys(c["name"] for c in normalized_calls if c["name"])) or "unbekannt"
+                    for c in normalized_calls:
+                        abort_tool_msg = {
+                            "role": "tool",
+                            "content": (
+                                f"LOOP DETECTION ALARM: Tool-Aufruf '{c['name']}' wurde {same_tool_count}x in Folge "
+                                f"mit exakt identischen Parametern wiederholt und automatisch gestoppt."
+                            ),
+                        }
+                        messages.append(abort_tool_msg)
+                        chat_history.append(abort_tool_msg)
+
+                    log_auto(f"Loop-Detection: {same_tool_count}x identischer Tool-Call ({tool_names}) – Schleife unterbrochen.")
+                    if not visible_text:
+                        yield json.dumps({"type": "msg_status", "text": "🔁 Schleife erkannt – gestoppt", "active": False}) + "\n"
+                    yield json.dumps({
+                        "type": "loop_detected",
+                        "count": same_tool_count,
+                        "tools": tool_names,
+                    }) + "\n"
+                    loop_aborted = True
+                    break
+
+                if not visible_text:
+                    running_labels = list(dict.fromkeys(
+                        getattr(tool_modules.get(tc.get('function', {}).get('name', '')), "RUNNING_LABEL", "⚙️ Aktion wird ausgeführt…")
+                        for tc in assembled_tool_calls
+                    ))
+                    yield json.dumps({"type": "msg_status", "text": " · ".join(running_labels), "active": True}) + "\n"
+
+                done_labels = []
+
+                for tc in assembled_tool_calls:
+                    try:
+                        name = tc.get('function', {}).get('name', '')
+                        args = tc.get('function', {}).get('arguments', {})
+                        if isinstance(args, str):
+                            try:
+                                args = json.loads(args)
+                            except Exception:
+                                args = {}
+                    except Exception:
+                        name = ""
+                        args = {}
+
+                    mod = tool_modules.get(name)
+                    if mod is None:
+                        done_labels.append("⚙️ Aktion ausgeführt")
+                        continue
+
+                    done_label = getattr(mod, "DONE_LABEL", "⚙️ Aktion ausgeführt")
+                    detail_fn = getattr(mod, "status_detail", None)
+                    detail = detail_fn(args) if detail_fn else getattr(mod, "RUNNING_LABEL", "⚙️ Aktion wird ausgeführt…")
+                    tool_id = uuid.uuid4().hex[:8]
+                    yield json.dumps({"type": "tool_start", "id": tool_id, "detail": detail}) + "\n"
+
+                    try:
+                        feedback = mod.execute(args, tool_ctx)
+                    except Exception as e:
+                        feedback = f"FEHLER bei Tool '{name}': {str(e)}"
+                        done_label = "⚠️ Tool-Fehler"
+
+                    if name == "finish_task":
+                        done_labels.append(done_label)
+                        if not visible_text:
+                            final_status = " · ".join(dict.fromkeys(done_labels))
+                            yield json.dumps({"type": "msg_status", "text": final_status, "active": False}) + "\n"
+                        yield json.dumps({"type": "system", "html": '<div class="msg-wrapper system-wrapper"><div class="msg system">✅ Auftrag abgeschlossen, erledigte Todos archiviert & Arbeitsdateien bereinigt.</div></div>'}) + "\n"
+                        return
+
+                    # Dynamisches Tool-Output-Limit abhängig vom freien Restbudget
+                    feedback = truncate_tool_output(str(feedback), current_tokens, selected_ctx)
+                    current_tokens += estimate_tokens(feedback)
+                    yield json.dumps({"type": "tool_output", "id": tool_id, "output": feedback}) + "\n"
+
+                    done_labels.append(done_label)
+                    tool_msg = {"role": "tool", "content": feedback}
+                    messages.append(tool_msg)
+                    chat_history.append(tool_msg)
+
+                if not visible_text:
+                    final_status = " · ".join(dict.fromkeys(done_labels)) if done_labels else "⚙️ Aktion ausgeführt"
+                    yield json.dumps({"type": "msg_status", "text": final_status, "active": False}) + "\n"
+
+            if step >= max_steps and not loop_aborted:
+                yield json.dumps({"type": "system", "html": f'<div class="msg-wrapper system-wrapper"><div class="msg system">⚠️ Limit von {max_steps} Schritten erreicht. Vorgang zum Schutz pausiert. Bitte gib mir Anweisungen, wie es weitergehen soll.</div></div>'}) + "\n"
+        finally:
+            # Für den nächsten Auftrag die im aktuellen Lauf entfernten Thinking-Tokens aus dem Schätzwert abziehen
+            if last_prompt_tokens > 0 and step_thinking_tokens > 0:
+                last_prompt_tokens = max(0, last_prompt_tokens - step_thinking_tokens)
+
+    return app.response_class(generate(), mimetype='application/x-ndjson')
+
+
+if __name__ == '__main__':
+    default_host = '0.0.0.0' if os.path.exists('/.dockerenv') else '127.0.0.1'
+    host = os.environ.get('APP_HOST', default_host)
+    port = int(os.environ.get('APP_PORT', 8080))
+    app.run(host=host, port=port)

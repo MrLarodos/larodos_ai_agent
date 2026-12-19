@@ -1,0 +1,1284 @@
+// Template-Variablen (werden von Flask ersetzt)
+    const AVATAR_NAME = "{{ avatar_name }}";
+    const USER_NAME = {{ user_name | tojson }};
+    const TODO_DELAY_MS = {{ todo_delay_ms }};
+    const DEFAULT_MODEL_JSON = {{ default_model | tojson }};
+    const DEFAULT_TEMPERATURE = {{ default_temperature }};
+    const DEFAULT_TOP_P = {{ default_top_p }};
+    // Cache-Buster: beim Seitenladen frischer Zeitstempel, damit ausgetauschte Avatar-Bilder sofort sichtbar sind
+    const AVATAR_CACHE_BUST = Date.now();
+    const avatarSrc = (state) => `/avatar/${state}.png?t=${AVATAR_CACHE_BUST}`;
+    const DEFAULT_TIMEOUT = {{ default_timeout }};
+    
+    const DEFAULT_MODEL = DEFAULT_MODEL_JSON;
+    
+    // Initialisiere HTML-Elemente mit Template-Werten
+    document.addEventListener('DOMContentLoaded', function() {
+        // Input-Felder
+        const tempInput = document.getElementById('temp-input');
+        const topPInput = document.getElementById('top-p-input');
+        const timeoutInput = document.getElementById('timeout-input');
+        
+        if (tempInput) tempInput.value = DEFAULT_TEMPERATURE;
+        if (topPInput) topPInput.value = DEFAULT_TOP_P;
+        if (timeoutInput) timeoutInput.value = DEFAULT_TIMEOUT;
+    });
+
+    /* =====================================================================
+       Sound-Engine (Web Audio API, prozedural – keine externen Dateien)
+       ===================================================================== */
+    const Sound = (function () {
+        let ctx = null, master = null, volume = 0.65;
+        let enabled = true;
+
+        function ensureCtx() {
+            if (!ctx) {
+                const AC = window.AudioContext || window.webkitAudioContext;
+                ctx = new AC();
+                master = ctx.createGain();
+                master.gain.value = volume;
+                master.connect(ctx.destination);
+            }
+            if (ctx.state === 'suspended') ctx.resume();
+            return ctx;
+        }
+
+        function tone(freq, dur, type, vol, when, slideTo) {
+            if (!enabled) return;
+            const c = ensureCtx();
+            try {
+                const t0 = c.currentTime + (when || 0);
+                const osc = c.createOscillator();
+                const g = c.createGain();
+                osc.type = type || 'sine';
+                osc.frequency.setValueAtTime(freq, t0);
+                if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
+                g.gain.setValueAtTime(0.0001, t0);
+                g.gain.exponentialRampToValueAtTime(vol || 0.06, t0 + 0.012);
+                g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+                osc.connect(g); g.connect(master);
+                osc.start(t0); osc.stop(t0 + dur + 0.05);
+            } catch (e) {}
+        }
+
+        function noise(dur, vol, when, filterFreq) {
+            if (!enabled) return;
+            const c = ensureCtx();
+            try {
+                const t0 = c.currentTime + (when || 0);
+                const len = Math.max(1, Math.floor(c.sampleRate * dur));
+                const buf = c.createBuffer(1, len, c.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+                const src = c.createBufferSource(); src.buffer = buf;
+                const filt = c.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = filterFreq || 2000;
+                const g = c.createGain();
+                g.gain.setValueAtTime(0.0001, t0);
+                g.gain.exponentialRampToValueAtTime(vol || 0.04, t0 + 0.01);
+                g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+                src.connect(filt); filt.connect(g); g.connect(master);
+                src.start(t0); src.stop(t0 + dur + 0.05);
+            } catch (e) {}
+        }
+
+        return {
+            setEnabled(v) { enabled = v; },
+            isEnabled() { return enabled; },
+            setVolume(v) { volume = v; if (master) master.gain.value = v; },
+
+            /* 1) Senden: Aufwärts-Gleitflug + Whoosh */
+            send() { tone(520, 0.10, 'sine', 0.084, 0, 880); noise(0.12, 0.024, 0, 3000); },
+            /* 2) Stop: Abwärts-Rutscher */
+            stop() { tone(440, 0.14, 'triangle', 0.072, 0, 180); },
+            /* 3) Autobot AN: aufsteigende Dur-Arpeggios */
+            autoOn() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.09, 'square', 0.048, i * 0.07)); },
+            /* 4) Autobot AUS: absteigende Arpeggios */
+            autoOff() { [1046, 784, 659, 523].forEach((f, i) => tone(f, 0.09, 'triangle', 0.048, i * 0.07)); },
+            /* 5) Tool/CMD: mechanischer Doppel-Klick */
+            tool() { tone(1200, 0.03, 'square', 0.042); tone(900, 0.03, 'square', 0.036, 0.06); },
+            /* 6) Nachricht fertig: warmer Chime */
+            msgDone() { tone(659, 0.12, 'sine', 0.072); tone(988, 0.22, 'sine', 0.06, 0.10); },
+            /* 7) Denken-Tick: sehr leiser Tiefton */
+            thinkTick() { tone(220 + Math.random() * 40, 0.025, 'sine', 0.0166); },
+            /* 8) Schreiben-Tick: deutlicher + höher */
+            writeTick() { tone(440 + Math.random() * 80, 0.03, 'sine', 0.0336); },
+            /* 9) Auftrag fertig: Glöckchen */
+            taskDone() {
+                tone(1046, 0.4, 'sine', 0.072);
+                tone(1318, 0.5, 'sine', 0.06, 0.12);
+                tone(1568, 0.8, 'sine', 0.054, 0.24);
+                tone(3136, 0.3, 'sine', 0.0144, 0.24);
+            },
+            /* 10) Loop-Alarm */
+            loopAlarm() {
+                for (let p = 0; p < 2; p++) {
+                    const base = 660 - p * 110;
+                    tone(base, 0.06, 'square', 0.06, p * 0.28);
+                    tone(base * 0.75, 0.06, 'square', 0.06, p * 0.28 + 0.09);
+                }
+                tone(165, 0.3, 'sawtooth', 0.048, 0.5, 110);
+            },
+            /* 11) Verbindung weg */
+            connLost() {
+                tone(880, 0.18, 'sawtooth', 0.072, 0, 220);
+                tone(440, 0.22, 'sawtooth', 0.06, 0.16, 110);
+                tone(110, 0.4, 'triangle', 0.06, 0.36, 55);
+                noise(0.15, 0.024, 0.4, 800);
+            },
+            /* 12) Verbindung wieder da */
+            connBack() { tone(392, 0.08, 'sine', 0.06); tone(587, 0.16, 'sine', 0.06, 0.09); },
+            /* 13) Fehler */
+            error() { tone(220, 0.15, 'sawtooth', 0.06); tone(165, 0.25, 'sawtooth', 0.06, 0.13); },
+            /* 14) Hover-Blip */
+            hover() { tone(880, 0.02, 'sine', 0.0168); },
+            /* 15) Fanfare */
+            fanfare() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.15, 'square', 0.048, i * 0.09)); tone(1568, 0.5, 'triangle', 0.048, 0.45); }
+        };
+    })();
+
+    
+    let currentThoughtOpen = false;
+    let streamingThoughtBox = null;
+    const chat = document.getElementById('chat-container');
+    const feed = document.getElementById('chat-feed');
+    const taskInput = document.getElementById('task');
+    const spinner = document.getElementById('loading-indicator');
+    const sendBtn = document.getElementById('send-btn');
+    const dropZone = document.getElementById('drop-zone');
+
+    let currentController = null;
+    let autoMode = false;
+    let autoTimer = null;
+    let autoCountdownInterval = null;
+    let autoNextTriggerAt = 0;
+    let autoDelay = TODO_DELAY_MS;
+    let queuedMessages = [];
+    let isGenerating = false;
+    let attachedFiles = [];
+    let currentModelSupportsThinking = false;
+    let userWantsThinking = true;
+
+    function getCurrentTimeHHMM() {
+        const now = new Date();
+        return String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    }
+
+    function formatCountdown(ms) {
+        const totalSec = Math.max(0, Math.ceil(ms / 1000));
+        if (totalSec >= 60) {
+            const m = Math.floor(totalSec / 60);
+            const s = String(totalSec % 60).padStart(2, '0');
+            return `${m}:${s}`;
+        }
+        return `${totalSec}s`;
+    }
+
+    function updateAutoCountdownUI() {
+        const el = document.getElementById('auto-countdown');
+        if (!el) return;
+        if (!autoMode || !autoNextTriggerAt) {
+            el.textContent = '';
+            return;
+        }
+        const remaining = autoNextTriggerAt - Date.now();
+        el.textContent = remaining > 0 ? formatCountdown(remaining) : '';
+    }
+
+    // --- Webcam Logik ---
+    let stream = null;
+
+    async function openWebcam() {
+        const modal = document.getElementById('webcam-modal');
+        const video = document.getElementById('webcam-video');
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+            video.srcObject = stream;
+            modal.style.display = 'flex';
+        } catch (err) {
+            alert("Fehler beim Zugriff auf die Webcam: " + err.message + "\n\nHinweis: Das funktioniert normalerweise nur über localhost oder HTTPS.");
+        }
+    }
+
+    function closeWebcam() {
+        const modal = document.getElementById('webcam-modal');
+        modal.style.display = 'none';
+        if (stream) {
+            stream.getTracks().forEach(track => track.stop());
+            stream = null;
+        }
+    }
+
+    function takePicture() {
+        const video = document.getElementById('webcam-video');
+        const canvas = document.getElementById('webcam-canvas');
+        if (!stream) return;
+
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d');
+
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+        const b64 = dataUrl.split(',')[1];
+
+        const timestamp = new Date().toLocaleTimeString().replace(/:/g, '-');
+        attachedFiles.push({
+            id: Date.now() + Math.random(),
+            name: `Webcam_${timestamp}.jpg`,
+            isImage: true,
+            data: b64,
+            dataUrl: dataUrl
+        });
+
+        renderBadges();
+        closeWebcam();
+        taskInput.focus();
+    }
+
+    // --- Drag & Drop / Paste Logik ---
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+        dropZone.addEventListener(eventName, preventDefaults, false);
+        document.body.addEventListener(eventName, preventDefaults, false);
+    });
+
+    function preventDefaults(e) { e.preventDefault(); e.stopPropagation(); }
+
+    ['dragenter', 'dragover'].forEach(eventName => {
+        dropZone.addEventListener(eventName, () => dropZone.classList.add('drag-over'), false);
+    });
+
+    ['dragleave', 'drop'].forEach(eventName => {
+        dropZone.addEventListener(eventName, () => dropZone.classList.remove('drag-over'), false);
+    });
+
+    dropZone.addEventListener('drop', (e) => processFiles(e.dataTransfer.files));
+    document.addEventListener('paste', (e) => {
+        if (e.clipboardData && e.clipboardData.files.length > 0) {
+            processFiles(e.clipboardData.files);
+        }
+    });
+
+    async function processFiles(files) {
+        for (let file of files) {
+            const isImg = file.type.startsWith('image/');
+            const reader = new FileReader();
+            reader.onload = () => {
+                const b64 = reader.result.split(',')[1];
+                attachedFiles.push({
+                    id: Date.now() + Math.random(),
+                    name: file.name,
+                    isImage: isImg,
+                    data: b64,
+                    dataUrl: reader.result
+                });
+                renderBadges();
+            };
+            reader.readAsDataURL(file);
+        }
+    }
+
+    function renderBadges() {
+        const container = document.getElementById('file-badges');
+        container.innerHTML = '';
+        attachedFiles.forEach(f => {
+            const badge = document.createElement('div');
+            badge.className = 'file-badge';
+            let icon = f.isImage ? '🖼️' : '📄';
+            if (f.name.toLowerCase().endsWith('.pdf')) icon = '📕';
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = `${icon} ${f.name}`;
+            const removeSpan = document.createElement('span');
+            removeSpan.className = 'file-badge-remove';
+            removeSpan.title = 'Entfernen';
+            removeSpan.textContent = '✖';
+            removeSpan.onclick = () => removeFile(f.id);
+            badge.appendChild(nameSpan);
+            badge.appendChild(removeSpan);
+            container.appendChild(badge);
+        });
+    }
+
+    window.removeFile = function(id) {
+        attachedFiles = attachedFiles.filter(f => f.id !== id);
+        renderBadges();
+    };
+
+    // --- Modelle & Stimmen laden ---
+    async function loadModels() {
+        const select = document.getElementById('model-select');
+        try {
+            const res = await fetch('/models');
+            const data = await res.json();
+            select.innerHTML = '';
+            if (data.models && data.models.length > 0) {
+                data.models.forEach(m => {
+                    let opt = document.createElement('option');
+                    opt.value = m.name;
+                    opt.textContent = m.name;
+                    if (m.name === DEFAULT_MODEL) opt.selected = true;
+                    select.appendChild(opt);
+                });
+            }
+        } catch (e) {}
+
+        if (select.options.length === 0) {
+            let opt = document.createElement('option');
+            opt.value = DEFAULT_MODEL;
+            opt.textContent = DEFAULT_MODEL;
+            opt.selected = true;
+            select.appendChild(opt);
+        }
+        await checkThinkSupport();
+    }
+
+
+    async function checkThinkSupport() {
+        const modelName = document.getElementById('model-select').value;
+        const thinkToggle = document.getElementById('think-toggle');
+        const thinkContainer = document.getElementById('think-toggle-container');
+        let supports = false;
+
+        try {
+            const res = await fetch('/model_info?model=' + encodeURIComponent(modelName));
+            if (res.ok) {
+                const info = await res.json();
+                supports = !!info.supports_thinking;
+            }
+        } catch (e) {
+            const low = modelName.toLowerCase();
+            supports = low.includes('qwen') || low.includes('gemma') || low.includes('deepseek') || low.includes('think') || low.includes('reason');
+        }
+
+        currentModelSupportsThinking = supports;
+        if (supports) {
+            Sound.fanfare();
+            thinkToggle.disabled = false;
+            thinkToggle.checked = userWantsThinking;
+            thinkContainer.style.opacity = '1';
+        } else {
+            thinkToggle.disabled = true;
+            thinkToggle.checked = false;
+            thinkContainer.style.opacity = '0.5';
+        }
+        toggleThink(false);
+    }
+
+    window.onload = async () => {
+        fetch("/auto/config").then(r => r.json()).then(d => {
+            const el = document.getElementById("max-steps");
+            if (el && d.max_steps) el.value = Math.max(5, Math.min(100, d.max_steps));
+        }).catch(() => {});
+        loadSoundSetting();
+        toggleSys();
+        // Erst warten bis Modell-Dropdown & Thinking-Status bereit sind (verhindert Race Condition bei Auto-Resume)
+        await loadModels();
+        checkAutoResume();
+        checkAutoStop();
+    };
+
+    // --- Auto-Reload: Server kann Frontend-Reload anfordern ---
+    let reloadTimer = null;
+    function checkServerReload() {
+        fetch("/reload/check").then(r => r.json()).then(d => {
+            if (d.reload > 0 && !reloadTimer) {
+                Sound.connBack();
+                appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🔄 Server-Update erkannt – Frontend lädt in ${d.reload} Sekunden neu.</div></div>`);
+                reloadTimer = setTimeout(() => location.reload(), d.reload * 1000);
+            }
+        }).catch(() => {});
+    }
+    function checkAutoResume(poll) {
+        fetch("/auto/resume/check" + (poll ? "?poll=1" : "")).then(r => r.json()).then(d => {
+            if (d.automode_on) {
+                const delayMs = (d.seconds || 0) * 1000;
+                appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🤖 Auto-Modus-Wiederherstellung erkannt – aktiviere ${delayMs ? "in " + (delayMs/1000) + " Sekunden" : "sofort"}.</div></div>`);
+                setTimeout(() => { if (!autoMode) toggleAutoMode(); }, delayMs);
+            }
+        }).catch(() => {});
+    }
+    function checkAutoStop() {
+        fetch("/auto/stop/check").then(r => r.json()).then(d => {
+            if (d.stop && autoMode) {
+                disableAutoMode("🛑 Auto-Modus proaktiv beendet – kein Freizeit-Trigger mehr.");
+            }
+        }).catch(() => {});
+    }
+    setInterval(() => { checkServerReload(); checkAutoStop(); checkAutoResume(true); }, 30000);
+
+
+    function toggleSys() {
+        chat.classList.toggle('hide-sys', !document.getElementById('sys-toggle').checked);
+        chat.scrollTop = chat.scrollHeight;
+    }
+
+    function toggleThink(fromUser) {
+        const checked = document.getElementById('think-toggle').checked;
+        if (fromUser && currentModelSupportsThinking) {
+            userWantsThinking = checked;
+        }
+        chat.classList.toggle('hide-think', !checked);
+        chat.scrollTop = chat.scrollHeight;
+    }
+
+    document.addEventListener('click', (e) => {
+        if (e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SELECT' && e.target.tagName !== 'INPUT' && !e.target.closest('button') && !e.target.closest('.tool-output-details') && !e.target.classList.contains('file-badge-remove') && !document.getElementById('webcam-modal').contains(e.target) && window.getSelection().toString() === '') {
+            taskInput.focus();
+        }
+    });
+
+    function setGeneratingState(generating) {
+        isGenerating = generating;
+        if (generating) {
+            sendBtn.innerHTML = '⏹️';
+            sendBtn.classList.add('stopping');
+            sendBtn.title = 'Laufenden Vorgang abbrechen (stoppt auch Auto-Modus)';
+            Sound.send();
+        } else {
+            sendBtn.innerHTML = '📨';
+            sendBtn.classList.remove('stopping');
+            sendBtn.title = 'Nachricht senden';
+            currentController = null;
+        }
+    }
+
+    // --- Auto-Modus & Timer-Logik ---
+    function clearAutoTimer() {
+        if (autoTimer) {
+            clearTimeout(autoTimer);
+            autoTimer = null;
+        }
+        if (autoCountdownInterval) {
+            clearInterval(autoCountdownInterval);
+            autoCountdownInterval = null;
+        }
+        autoNextTriggerAt = 0;
+        updateAutoCountdownUI();
+    }
+
+    function scheduleAutoTimer() {
+        clearAutoTimer();
+        if (!autoMode) return;
+        autoNextTriggerAt = Date.now() + autoDelay;
+        updateAutoCountdownUI();
+        autoCountdownInterval = setInterval(updateAutoCountdownUI, 1000);
+        autoTimer = setTimeout(triggerAutoCheck, autoDelay);
+    }
+
+    function disableAutoMode(reasonText) {
+        if (!autoMode) return;
+        autoMode = false;
+        Sound.autoOff();
+        const btn = document.getElementById("auto-btn");
+
+        btn.textContent = "🤖";
+        btn.classList.remove("active");
+        clearAutoTimer();
+
+        fetch("/auto/config", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({active: false, max_steps: getMaxSteps()})
+        }).catch(() => {});
+
+        if (reasonText) {
+            appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">${reasonText}</div></div>`);
+        }
+    }
+
+    function toggleAutoMode() {
+        if (autoMode) {
+            disableAutoMode("🤖 Auto-Modus DEAKTIVIERT.");
+            return;
+        }
+        autoMode = true;
+        Sound.autoOn();
+        autoDelay = TODO_DELAY_MS;
+        const btn = document.getElementById("auto-btn");
+        btn.textContent = "🤖⏳";
+        btn.classList.add("active");
+
+        fetch("/auto/config", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({active: true, max_steps: getMaxSteps()})
+        }).catch(() => {});
+
+        appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🤖 Auto-Modus AKTIVIERT – prüfe sofort offene Todos.</div></div>`);
+        if (!isGenerating && queuedMessages.length === 0) {
+            triggerAutoCheck();
+        }
+    }
+
+    function triggerAutoCheck() {
+        clearAutoTimer();
+        if (!autoMode) return;
+        Sound.autoOn();
+        if (isGenerating || queuedMessages.length > 0) {
+            scheduleAutoTimer();
+            return;
+        }
+        fetch("/auto/next", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({active: true})
+        })
+        .then(r => r.json())
+        .then(d => {
+            if (!autoMode) return;
+            if (d.delay_ms) autoDelay = d.delay_ms;
+            if (isGenerating || queuedMessages.length > 0) {
+                scheduleAutoTimer();
+                return;
+            }
+            if (d.status === "todo" && d.todo) {
+                runTask(true, d.prompt || d.todo, [], d.todo);
+            } else if (d.status === "freizeit") {
+                runTask(true, d.prompt, [], null);
+            } else {
+                scheduleAutoTimer();
+            }
+        })
+        .catch(e => {
+            console.error("Auto-Check Fehler:", e);
+            if (autoMode) scheduleAutoTimer();
+        });
+    }
+
+    // --- Verbindungsfehler-Recovery: bei App-Restart die KI informieren, damit sie weiterläuft ---
+    let connErrorRecoveryActive = false;
+    function scheduleConnectionErrorRecovery() {
+        if (connErrorRecoveryActive) return;
+        Sound.connLost();
+        connErrorRecoveryActive = true;
+        setTimeout(pollAppRecovery, 1000);
+    }
+    function pollAppRecovery(attempt) {
+        attempt = attempt || 0;
+        const MAX_ATTEMPTS = 20;
+        fetch("/models").then(r => {
+            connErrorRecoveryActive = false;
+            Sound.connBack();
+            appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🔄 App-Neustart erkannt – Verbindung wiederhergestellt.</div></div>`);
+        }).catch(() => {
+            if (attempt < MAX_ATTEMPTS) {
+                setTimeout(() => pollAppRecovery(attempt + 1), 2000);
+            } else {
+                connErrorRecoveryActive = false;
+                appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">⚠️ App bleibt nicht erreichbar – keine Verbindungsmeldung gesendet.</div></div>`);
+            }
+        });
+    }
+    function notifyAIConnectionError() {
+        const msg = "AUTO-MODUS: Verbindungsfehler (Frontend / App) – temporärer Abbruch durch App-Neustart erkannt. Bitte weitermachen.";
+        Sound.error();
+        if (autoMode) {
+            runTask(true, msg, [], null);
+        } else {
+            queuedMessages.push({text: msg, files: [], auto: true});
+        }
+    }
+
+    function getMaxSteps() {
+        const el = document.getElementById("max-steps");
+        let v = parseInt(el.value, 10);
+        if (isNaN(v)) v = 25;
+        v = Math.max(5, Math.min(100, v));
+        el.value = v;
+        return v;
+    }
+
+    function stepMaxSteps(delta) {
+        const el = document.getElementById("max-steps");
+        let v = parseInt(el.value, 10);
+        if (isNaN(v)) v = 25;
+        v = Math.max(5, Math.min(100, v + delta));
+        el.value = v;
+        saveMaxSteps();
+    }
+
+    function saveMaxSteps() {
+        const v = getMaxSteps();
+        fetch("/auto/config", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({active: autoMode, max_steps: v})
+        }).catch(e => console.error("Max-Steps Speichern fehlgeschlagen:", e));
+    }
+
+    function saveSoundSetting() {
+        const enabled = document.getElementById('sound-toggle').checked;
+        Sound.setEnabled(enabled);
+        localStorage.setItem('sounds_enabled', enabled ? '1' : '0');
+    }
+
+    function loadSoundSetting() {
+        const saved = localStorage.getItem('sounds_enabled');
+        if (saved !== null) {
+            const enabled = (saved === '1');
+            document.getElementById('sound-toggle').checked = enabled;
+            Sound.setEnabled(enabled);
+        }
+    }
+
+    function enqueueCurrentInput() {
+        const t = taskInput.value.trim();
+        if (!t && attachedFiles.length === 0) return;
+        const filesCopy = attachedFiles.slice();
+        queuedMessages.push({text: t, files: filesCopy, auto: false});
+        taskInput.value = '';
+        attachedFiles = [];
+        renderBadges();
+        appendHTML('<div class="msg-wrapper system-wrapper"><div class="msg system">📥 Nachricht in Queue (' + queuedMessages.length + '), wird nach aktuellem Lauf gesendet.</div></div>');
+    }
+
+    function handleButtonClick() {
+        if (isGenerating) {
+            Sound.stop();
+            if (autoMode) {
+                disableAutoMode("🛑 Vorgang abgebrochen – Auto-Modus wurde automatisch deaktiviert.");
+            }
+            currentController && currentController.abort();
+        } else {
+            Sound.send();
+            runTask(false);
+        }
+    }
+
+    // --- Emoji-Picker ---
+    const EMOJI_CATEGORIES = {
+        '😀 Smileys': ['😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩','😘','😗','😚','😙','🥲','😋','😛','😜','🤪','😝','🤑','🤗','🤭','🤫','🤔','😐','😑','😶','😏','😒','🙄','😬','🤥','😌','😔','😪','🤤','😴','😷','🤒','🤕','🤢','🤮','🥴','😵','🤯','🤠','🥳','🥺','😢','😭','😤','😠','🤬','😈','👿','💀','💩','🤡'],
+        '❤️ Herzen': ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖','💘','💝','💟'],
+        '👍 Hände': ['👍','👎','👌','✌️','🤞','🤟','🤘','🤙','👈','👉','👆','👇','☝️','👋','🤚','🖐️','✋','🖖','👏','🙌','🤝','🙏','✍️','💪','🦾'],
+        '✨ Symbole': ['✨','🌟','⭐','🔥','💫','🎉','🎊','🎈','🎁','🏆','🥇','🎯','🚀','💡','📌','✅','❌','⚠️','🔔','🔒','🔓','💻','📱','⌚','📷','🎵','🎶','🎧','📢','💬','👀','🧠','⚡','🌈','☀️','🌙','❄️','🍀','🌸','🌺','🌻','🍎','🍕','☕','🍺','🥂','🍾']
+    };
+    let emojiPickerBuilt = false;
+    function buildEmojiPicker() {
+        if (emojiPickerBuilt) return;
+        const picker = document.getElementById('emoji-picker');
+        const tabs = document.createElement('div');
+        tabs.className = 'emoji-picker-tabs';
+        const grid = document.createElement('div');
+        grid.className = 'emoji-picker-grid';
+        grid.id = 'emoji-picker-grid';
+        const cats = Object.keys(EMOJI_CATEGORIES);
+        cats.forEach((cat, i) => {
+            const btn = document.createElement('button');
+            btn.className = 'emoji-picker-tab' + (i === 0 ? ' active' : '');
+            btn.textContent = cat;
+            btn.onclick = (e) => { e.stopPropagation(); showEmojiCategory(cat); };
+            tabs.appendChild(btn);
+        });
+        picker.appendChild(tabs);
+        picker.appendChild(grid);
+        emojiPickerBuilt = true;
+        showEmojiCategory(cats[0]);
+    }
+    function showEmojiCategory(cat) {
+        const grid = document.getElementById('emoji-picker-grid');
+        grid.innerHTML = '';
+        EMOJI_CATEGORIES[cat].forEach(em => {
+            const b = document.createElement('button');
+            b.textContent = em;
+            b.onclick = (e) => { e.stopPropagation(); insertEmoji(em); };
+            grid.appendChild(b);
+        });
+        document.querySelectorAll('.emoji-picker-tab').forEach(t => t.classList.toggle('active', t.textContent === cat));
+    }
+    function toggleEmojiPicker(e) {
+        if (e) e.stopPropagation();
+        buildEmojiPicker();
+        document.getElementById('emoji-picker').classList.toggle('open');
+    }
+    function insertEmoji(em) {
+        const ta = document.getElementById('task');
+        const start = ta.selectionStart || 0;
+        const end = ta.selectionEnd || 0;
+        ta.value = ta.value.slice(0, start) + em + ta.value.slice(end);
+        ta.focus();
+        const pos = start + em.length;
+        ta.setSelectionRange(pos, pos);
+    }
+    // --- Auto-Smiley-Ersatz: Text emoticons -> echte Emojis ---
+    const SMILEY_MAP = [
+        ['<3', '❤️'],
+        [':-D', '😄'], [':D', '😄'],
+        [";')", '🥲'], [";'-)", '🥲'], [";'-(", '😢'], [";'", '😢'],
+        [';)','😉'], [';-)', '😉'], ['\':)', '😎'], [':-)', '😊'], [':)', '😊'], ['(:', '😊'],
+        [';(', '🥲'], [':(', '🙁'],
+        [':-o', '😧'], [':-O', '😱'], [':O', '😨'], [':o)', '🤡'], [':O)', '🤡'], ['x-o', '😵'], ['x-O', '😵'],
+        [';-P', '😜'], [':-P', '😜'], [':P', '😜'],
+        ['8-)', '🤓'],
+        ['<//3', '💔'],
+        ['8-)', '🤓'], [':-*', '😘'], [':-)', '😘'], [':*', '😘'],
+        ['^_^', '😆'], ['-_-', '😑'],
+        ['T_T', '😢'], ['\'>\'<', '😭'],
+        ['|-) ', '😅'],
+        ['@};-', '🌹'],
+        ['<)', '👍'], ['(>', '👎'],
+        ['(y)', '🙆'], ['(n)', '🙅'],
+        ['\u00bd(\u0059)', '🤙']
+    ];
+    function replaceSmileys() {
+        const ta = document.getElementById('task');
+        if (!ta) return;
+        let val = ta.value;
+        for (const [ascii, emoji] of SMILEY_MAP) {
+            if (val.includes(ascii)) {
+                val = val.split(ascii).join(emoji);
+            }
+        }
+        if (val !== ta.value) {
+            const pos = ta.selectionStart;
+            ta.value = val;
+            ta.setSelectionRange(pos, pos);
+        }
+    }
+    document.addEventListener('click', (e) => {
+        const picker = document.getElementById('emoji-picker');
+        if (picker && picker.classList.contains('open') && !picker.contains(e.target) && !e.target.closest('#emoji-btn')) {
+            picker.classList.remove('open');
+        }
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            const picker = document.getElementById('emoji-picker');
+            if (picker) picker.classList.remove('open');
+        }
+    });
+
+    function handleKeyPress(e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            if (!isGenerating) {
+                runTask(false);
+            } else {
+                enqueueCurrentInput();
+            }
+        }
+    }
+
+    // --- Formatierung für Token- & Kontext-Anzeige ---
+    function formatTokenCount(n) {
+        if (n == null) return '';
+        if (n >= 1000) {
+            return (n / 1000).toFixed(1).replace('.', ',') + 'K';
+        }
+        return String(n);
+    }
+
+    function formatCtxLimit(n) {
+        if (!n) return '';
+        if (n % 1024 === 0) return (n / 1024) + 'K';
+        if (n >= 1000) return Math.round(n / 1000) + 'K';
+        return String(n);
+    }
+
+    // --- Sicheres Markdown-Rendering (Code-Blöcke geschützt) ---
+    function escapeHtml(s) {
+        return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function highlightCode(code) {
+        let h = escapeHtml(code);
+        const kwAlt = 'def|class|return|if|elif|else|for|while|in|not|and|or|import|from|as|with|try|except|finally|raise|pass|lambda|function|const|let|var|new|this|true|false|null|undefined|echo|sudo|apt|cd|ls|grep|cat|then|fi|do|done';
+        const hlRe = new RegExp('(^|\\n)([ \\t]*)(#[^\\n]*|\\/\\/[^\\n]*)|("[^"\\n]*?"|\'[^\'\\n]*?\')|\\b(' + kwAlt + ')\\b|\\b(\\d+\\.?\\d*)\\b', 'g');
+        h = h.replace(hlRe, (m, nl, indent, comment, str, k, num) => {
+            if (comment !== undefined) return nl + indent + '<span class="tok-com">' + comment.slice(indent.length) + '</span>';
+            if (str !== undefined) return '<span class="tok-str">' + str + '</span>';
+            if (k !== undefined) return '<span class="tok-kw">' + k + '</span>';
+            return '<span class="tok-num">' + num + '</span>';
+        });
+        return h;
+    }
+
+    function renderMarkdownTables(text) {
+        const lines = text.split('\n');
+        let out = [];
+        let i = 0;
+        while (i < lines.length) {
+            const line = lines[i].trim();
+            if (line.startsWith('|') && line.endsWith('|') && i + 1 < lines.length) {
+                const sep = lines[i + 1].trim();
+                if (/^\|?[\s\-:|]+\|?$/.test(sep) && sep.includes('-')) {
+                    const parseRow = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+                    let tbl = '<table class="md-table"><thead><tr>';
+                    parseRow(line).forEach(c => tbl += '<th>' + c + '</th>');
+                    tbl += '</tr></thead><tbody>';
+                    i += 2;
+                    while (i < lines.length && lines[i].trim().startsWith('|')) {
+                        tbl += '<tr>';
+                        parseRow(lines[i]).forEach(c => tbl += '<td>' + c + '</td>');
+                        tbl += '</tr>';
+                        i++;
+                    }
+                    tbl += '</tbody></table>';
+                    out.push(tbl);
+                    continue;
+                }
+            }
+            out.push(lines[i]);
+            i++;
+        }
+        return out.join('\n');
+    }
+
+    function renderMarkdownLists(text) {
+        const lines = text.split('\n');
+        let out = [];
+        let inList = false;
+        for (const line of lines) {
+            const m = line.match(/^\s*-\s+(.*)$/);
+            if (m) {
+                if (!inList) { out.push('<ul>'); inList = true; }
+                out.push('<li>' + m[1] + '</li>');
+            } else {
+                if (inList) { out.push('</ul>'); inList = false; }
+                out.push(line);
+            }
+        }
+        if (inList) out.push('</ul>');
+        return out.join('\n');
+    }
+
+    function renderFormattedMessage(rawContent, rawThinking, thinkingDone) {
+        let htmlPrefix = '';
+        if (rawThinking) {
+            htmlPrefix = '<div class="thought-box' + (thinkingDone ? ' done' : '') + '"><div class="thought-head" title="Klick zum Auf-/Zuklappen"><span class="thought-label">' + (thinkingDone ? '✅ Denken' : '🧠 Denken') + '</span><span class="thought-pole"></span></div><div class="thought-body">' + escapeHtml(rawThinking) + '</div></div>';
+        }
+
+        const placeholders = [];
+        const lines = rawContent.split('\n');
+        let stripped = [];
+        let i = 0;
+        while (i < lines.length) {
+            const trimmed = lines[i].trim();
+            if (trimmed.startsWith('```')) {
+                const lang = trimmed.slice(3).trim();
+                let codeLines = [];
+                i++;
+                while (i < lines.length && !lines[i].trim().startsWith('```')) {
+                    codeLines.push(lines[i]);
+                    i++;
+                }
+                if (i < lines.length) i++;
+                const inner = highlightCode(codeLines.join('\n'));
+                const label = lang ? '<div class="md-code-lang">' + escapeHtml(lang) + '</div>' : '';
+                const blockHtml = '<div class="md-codeblock-wrap">' + label + '<pre class="md-codeblock">' + inner + '</pre></div>';
+                const token = `@@CODEBLOCK_${placeholders.length}@@`;
+                placeholders.push({token, html: blockHtml});
+                stripped.push(token);
+                continue;
+            }
+            stripped.push(lines[i]);
+            i++;
+        }
+
+        let safeText = escapeHtml(stripped.join('\n'));
+        safeText = safeText.replace(/`([^`\n]+?)`/g, (_, code) => {
+            const token = `@@INLINECODE_${placeholders.length}@@`;
+            placeholders.push({token, html: '<code class="md-inline">' + code + '</code>'});
+            return token;
+        });
+
+        safeText = safeText
+            .replace(/&lt;think&gt;/g, '<div class="thought-box done"><div class="thought-head"><span class="thought-label">✅ Denken</span><span class="thought-pole"></span></div><div class="thought-body">')
+            .replace(/&lt;\/think&gt;/g, '</div></div>');
+
+        safeText = safeText.replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>');
+        safeText = safeText.replace(/\*([^*\n]+?)\*/g, '<i>$1</i>');
+        safeText = renderMarkdownLists(safeText);
+        safeText = renderMarkdownTables(safeText);
+
+        for (const p of placeholders) {
+            safeText = safeText.split(p.token).join(p.html);
+        }
+
+        return htmlPrefix + safeText;
+    }
+
+    function appendHTML(htmlString) {
+        feed.insertAdjacentHTML('beforeend', htmlString);
+        chat.scrollTop = chat.scrollHeight;
+    }
+
+    async function clearHistory() {
+        await fetch('/clear', { method: 'POST' });
+        feed.innerHTML = '';
+        appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">Der Chat-Verlauf wurde geleert. ${AVATAR_NAME} fängt frisch an.</div></div>`);
+        taskInput.focus();
+    }
+
+    async function runTask(autoMsg, explicitText = null, explicitFiles = null, displayLabel = null) {
+        if (isGenerating) {
+            if (!autoMsg) {
+                enqueueCurrentInput();
+            }
+            return;
+        }
+
+        const task = explicitText !== null ? explicitText : taskInput.value.trim();
+        const filesToSend = explicitFiles !== null ? explicitFiles : attachedFiles.slice();
+        if (!task && filesToSend.length === 0) return;
+
+        clearAutoTimer();
+        // Bei manueller Nachricht Delay auf Todo-Intervall zurücksetzen (kein 5-Min.-Warten nach Freizeit-Modus)
+        if (!autoMsg) {
+            autoDelay = TODO_DELAY_MS;
+        }
+
+        const visibleText = displayLabel !== null ? displayLabel : task;
+        let userMsgHtml = visibleText ? escapeHtml(visibleText) : "";
+        let payloadFiles = [];
+
+        filesToSend.forEach(f => {
+            if (f.isImage) {
+                userMsgHtml += `<div class="img-preview-container"><img src="${f.dataUrl}" class="mini-thumb"><img src="${f.dataUrl}" class="large-preview"></div>`;
+            } else {
+                userMsgHtml += `<div><i>📁 Datei angehängt: ${escapeHtml(f.name)}</i></div>`;
+            }
+            payloadFiles.push({
+                name: f.name,
+                data: f.data,
+                isImage: f.isImage
+            });
+        });
+
+        if (!userMsgHtml) userMsgHtml = "(Nur Datei gesendet)";
+
+        const sentTime = getCurrentTimeHHMM();
+        appendHTML(
+            autoMsg
+                ? `<div class="msg-wrapper user-wrapper"><div class="msg autobot"><div class="msg-head"><b>🤖 Autobot</b><span class="msg-time">${sentTime}</span></div>${userMsgHtml}</div></div>`
+                : `<div class="msg-wrapper user-wrapper"><div class="msg user"><div class="msg-head"><b>${escapeHtml(USER_NAME)}</b><span class="msg-time">${sentTime}</span></div>${userMsgHtml}</div></div>`
+        );
+
+        if (explicitText === null) taskInput.value = '';
+        if (explicitFiles === null) {
+            attachedFiles = [];
+            renderBadges();
+        }
+
+        spinner.style.display = 'block';
+        chat.scrollTop = chat.scrollHeight;
+
+        currentController = new AbortController();
+        setGeneratingState(true);
+
+        let currentMsgNode = null;
+        let currentWrapperNode = null;
+        let currentStatsNode = null;
+        let currentAvatarImg = null;
+        let aiBuffer = '';
+        let aiThinking = '';
+        let aiThinkingDone = false;
+        let aiToolStatus = '';
+        let aiToolStatusActive = false;
+
+        const stripAvatarTag = (s) => s.replace(/\[avatar:[a-zA-Z0-9_.-]+\]\s*/g, '').replace(/;P/g, '😜');
+
+        // Persistente Denken-Box: Element wird nur einmal erzeugt, damit die Barberpole-Animation nicht bei jedem Token neu startet
+        const ensureThoughtBox = (msgNode, thinking, thinkingDone) => {
+            let box = msgNode.querySelector('.thought-box');
+            if (!thinking) return box;
+            if (!box) {
+                box = document.createElement('div');
+                box.className = 'thought-box';
+                box.innerHTML = '<div class="thought-head" title="Klick zum Auf-/Zuklappen"><span class="thought-label">🧠 Denken</span><span class="thought-pole"></span></div><div class="thought-body"></div>';
+                msgNode.querySelector('.content').before(box);
+            }
+            box.querySelector('.thought-body').textContent = thinking;
+            box.classList.toggle('done', thinkingDone);
+            const lbl = box.querySelector('.thought-label');
+            if (lbl) lbl.textContent = thinkingDone ? '✅ Denken' : '🧠 Denken';
+            return box;
+        };
+
+        const updateCurrentNode = () => {
+            if (!currentMsgNode) return;
+            let textToRender = aiBuffer;
+            const avatarMatch = textToRender.match(/\[avatar:([a-zA-Z0-9_.-]+)\]/);
+            if (avatarMatch) {
+                if (currentAvatarImg) {
+                    let stateName = avatarMatch[1].replace('.png', '');
+                    currentAvatarImg.src = avatarSrc(stateName);
+                    currentAvatarImg.style.display = 'block';
+                }
+                textToRender = stripAvatarTag(textToRender);
+            }
+            let rendered = renderFormattedMessage(textToRender, '', aiThinkingDone);
+            if (!textToRender.trim() && aiToolStatus) {
+                const cls = aiToolStatusActive ? 'tool-status-note pulse' : 'tool-status-note';
+                const statusHtml = `<span class="${cls}">${escapeHtml(aiToolStatus)}</span>`;
+                rendered = rendered ? rendered + statusHtml : statusHtml;
+            }
+            currentMsgNode.querySelector('.content').innerHTML = rendered || '<span class="pulse">...</span>';
+            streamingThoughtBox = ensureThoughtBox(currentMsgNode, aiThinking, aiThinkingDone);
+            chat.scrollTop = chat.scrollHeight;
+        };
+
+        try {
+            const res = await fetch('/run', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    task: task,
+                    auto: !!autoMsg,
+                    files: payloadFiles,
+                    model: document.getElementById('model-select').value || DEFAULT_MODEL,
+                    think: document.getElementById('think-toggle').checked,
+                    think_supported: currentModelSupportsThinking,
+                    context: parseInt(document.getElementById('ctx-select').value, 10),
+                    temperature: parseFloat(document.getElementById('temp-input').value),
+                    top_p: parseFloat(document.getElementById('top-p-input').value),
+                    timeout: parseInt(document.getElementById('timeout-input').value, 10),
+                    use_cmd: document.getElementById('cmd-toggle').checked,
+                    use_web: document.getElementById('web-toggle').checked,
+                }),
+                signal: currentController.signal
+            });
+
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+
+            while (true) {
+                const {done, value} = await reader.read();
+                if (done) break;
+
+                buffer += decoder.decode(value, {stream: true});
+                let lines = buffer.split('\n');
+                buffer = lines.pop();
+
+                for (let line of lines) {
+                    if (!line.trim()) continue;
+                    let data = JSON.parse(line);
+
+                    // Denken-Box sofort als abgeschlossen markieren, sobald der Denk-Stream endet
+                    if ((data.type === 'token' || data.type === 'msg_status' || data.type === 'done') && aiThinking && !aiThinkingDone) {
+                        aiThinkingDone = true;
+                        if (streamingThoughtBox) { streamingThoughtBox.classList.add('done'); const lbl = streamingThoughtBox.querySelector('.thought-label'); if (lbl) lbl.textContent = '✅ Denken'; }
+                    }
+
+                    if (data.type === 'start_msg') {
+                        aiBuffer = '';
+                        aiThinking = '';
+                        aiThinkingDone = false;
+                        currentThoughtOpen = false;
+                        streamingThoughtBox = null;
+                        aiToolStatus = '';
+                        aiToolStatusActive = false;
+                        currentWrapperNode = document.createElement('div');
+                        currentWrapperNode.className = 'msg-wrapper ai-wrapper avatar-wrap';
+
+                        currentAvatarImg = document.createElement('img');
+                        currentAvatarImg.className = 'avatar-img';
+                        currentAvatarImg.src = avatarSrc('neutral');
+                        currentAvatarImg.onerror = function() {
+                            this.onerror = null;
+                            this.src = avatarSrc('neutral');
+                            const wrap = this.parentElement;
+                            if (wrap && !wrap.querySelector('.avatar-fallback-badge')) {
+                                const badge = document.createElement('span');
+                                badge.className = 'avatar-fallback-badge';
+                                badge.textContent = '⚠️';
+                                badge.title = 'Unbekannter Avatar-State – Fallback auf neutral';
+                                wrap.style.position = 'relative';
+                                wrap.appendChild(badge);
+                            }
+                        };
+
+                        currentMsgNode = document.createElement('div');
+                        currentMsgNode.className = 'msg ai';
+                        const msgTime = getCurrentTimeHHMM();
+                        currentMsgNode.innerHTML = `<div class="msg-head"><b>${escapeHtml(AVATAR_NAME)}</b><span class="msg-time">${msgTime}</span></div><div class="content"><span class="pulse">...</span></div><div class="msg-stats"></div>`;
+                        currentStatsNode = currentMsgNode.querySelector('.msg-stats');
+                        currentWrapperNode.appendChild(currentAvatarImg);
+                        currentWrapperNode.appendChild(currentMsgNode);
+                        feed.appendChild(currentWrapperNode);
+                        chat.scrollTop = chat.scrollHeight;
+
+                    } else if (data.type === 'thinking') {
+                        aiThinking += data.text;
+                        Sound.thinkTick();
+                        updateCurrentNode();
+
+                    } else if (data.type === 'token') {
+                        aiBuffer += data.text;
+                        aiThinkingDone = true;
+                        Sound.writeTick();
+                        updateCurrentNode();
+
+                    } else if (data.type === 'stats') {
+                        if (currentStatsNode && data.tps != null) {
+                            const tpsStr = Number(data.tps).toFixed(1).replace('.', ',');
+                            if (data.final) {
+                                const parts = [`${tpsStr} tok/s`];
+                                if (data.tokens) parts.push(`${data.tokens} tok`);
+                                if (data.duration_s != null) parts.push(`${Number(data.duration_s).toFixed(1).replace('.', ',')} s`);
+                                if (data.prompt_tokens) {
+                                    const usedTotal = data.prompt_tokens + (data.tokens || 0);
+                                    const limitStr = data.context_limit ? ` / ${formatCtxLimit(data.context_limit)}` : '';
+                                    parts.push(`Kontext: ${formatTokenCount(usedTotal)}${limitStr}`);
+                                }
+                                currentStatsNode.textContent = parts.join(' · ');
+                            } else {
+                                currentStatsNode.textContent = `~${tpsStr} tok/s`;
+                            }
+                        }
+
+                    } else if (data.type === 'compress_status') {
+                        const elId = `compress-${data.id}`;
+                        let node = document.getElementById(elId);
+                        if (!node) {
+                            const wrapper = document.createElement('div');
+                            wrapper.className = 'msg-wrapper compress-wrapper';
+                            node = document.createElement('div');
+                            node.id = elId;
+                            node.className = 'msg compress';
+                            wrapper.appendChild(node);
+                            feed.appendChild(wrapper);
+                        }
+                        node.textContent = data.text || '';
+                        node.classList.toggle('pulse', !!data.active);
+                        chat.scrollTop = chat.scrollHeight;
+
+                    } else if (data.type === 'msg_status') {
+                        aiToolStatus = data.text || '';
+                        aiToolStatusActive = !!data.active;
+                        updateCurrentNode();
+
+                    } else if (data.type === 'loop_detected') {
+                        Sound.loopAlarm();
+                        const count = data.count || 3;
+                        const tools = data.tools || 'Tool';
+                        appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🔁 Loop-Detection: ${count}x identischer Tool-Call (${escapeHtml(tools)}) – Vorgang gestoppt, Autobot greift ein.</div></div>`);
+                        const loopMsg = `AUTO-MODUS: Loop Detection Alarm – du hast ${count}x hintereinander exakt denselben Tool-Call (${tools}) mit identischen Parametern ausgeführt und steckst in einer Schleife fest. Wiederhole diesen Aufruf NICHT noch einmal. Analysiere kurz, warum du nicht weiterkommst, und wähle einen anderen Weg oder beende die Aufgabe sauber.`;
+                        queuedMessages.push({text: loopMsg, files: [], auto: true});
+
+                    } else if (data.type === 'system') {
+                        appendHTML(data.html);
+
+                    } else if (data.type === 'tool_start') {
+                        Sound.tool();
+                        const wrapper = document.createElement('div');
+                        wrapper.className = 'msg-wrapper system-wrapper';
+                        const node = document.createElement('div');
+                        node.id = `tool-${data.id}`;
+                        node.className = 'msg system tool-msg';
+                        const detailEl = document.createElement('div');
+                        detailEl.className = 'tool-detail';
+                        detailEl.textContent = data.detail || '';
+                        node.appendChild(detailEl);
+                        wrapper.appendChild(node);
+                        feed.appendChild(wrapper);
+                        chat.scrollTop = chat.scrollHeight;
+
+                    } else if (data.type === 'tool_output') {
+                        const node = document.getElementById(`tool-${data.id}`);
+                        const out = (data.output || '').trim();
+                        if (node && out) {
+                            const lineCount = out.split('\n').length;
+                            const details = document.createElement('details');
+                            details.className = 'tool-output-details';
+                            const summary = document.createElement('summary');
+                            summary.textContent = `Ausgabe anzeigen (${lineCount} ${lineCount === 1 ? 'Zeile' : 'Zeilen'})`;
+                            const pre = document.createElement('pre');
+                            pre.className = 'tool-output-pre';
+                            pre.textContent = out;
+                            details.appendChild(summary);
+                            details.appendChild(pre);
+                            node.appendChild(details);
+                            chat.scrollTop = chat.scrollHeight;
+                        }
+
+                    }
+                }
+            }
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                if (currentMsgNode && !stripAvatarTag(aiBuffer).trim()) {
+                    aiToolStatus = '🛑 Abgebrochen';
+                    aiToolStatusActive = false;
+                    updateCurrentNode();
+                }
+                appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🛑 Vorgang durch User hart abgebrochen.</div></div>`);
+                fetch('/stop', { method: 'POST' });
+            } else {
+                if (currentMsgNode && !stripAvatarTag(aiBuffer).trim()) {
+                    aiToolStatus = '⚠️ Verbindungsfehler';
+                    aiToolStatusActive = false;
+                    updateCurrentNode();
+                }
+                appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">Verbindungsfehler.</div></div>`);
+                scheduleConnectionErrorRecovery();
+            }
+        } finally {
+            setGeneratingState(false);
+            Sound.msgDone();
+            spinner.style.display = 'none';
+            if (streamingThoughtBox) { streamingThoughtBox.classList.add('done'); const lbl = streamingThoughtBox.querySelector('.thought-label'); if (lbl) lbl.textContent = '✅ Denken'; }
+            if (currentMsgNode) {
+                if (aiToolStatusActive) {
+                    aiToolStatusActive = false;
+                } else if (!stripAvatarTag(aiBuffer).trim() && !aiToolStatus) {
+                    aiToolStatus = aiThinking ? '💭 Nur Gedankengang' : '⚠️ Keine Antwort';
+                    aiToolStatusActive = false;
+                }
+                updateCurrentNode();
+            }
+            if (queuedMessages.length > 0) {
+                const next = queuedMessages.shift();
+                setTimeout(() => runTask(next.auto, next.text, next.files), 300);
+            } else if (autoMode) {
+                scheduleAutoTimer();
+            }
+            taskInput.focus();
+        }
+    }
+
+    // =========================================
+    // Event-Listener (Inline-Handler entfernt)
+    // =========================================
+    document.addEventListener('DOMContentLoaded', function() {
+        const bind = (id, event, fn) => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener(event, fn);
+        };
+        bind('model-select', 'change', () => checkThinkSupport());
+        bind('think-toggle', 'change', () => toggleThink(true));
+        feed.addEventListener('click', (e) => {
+            const box = e.target.closest('.thought-box');
+            if (box) {
+                box.classList.toggle('open');
+                if (box === streamingThoughtBox) currentThoughtOpen = box.classList.contains('open');
+            }
+        });
+        bind('sound-toggle', 'change', () => saveSoundSetting());
+        bind('sys-toggle', 'change', () => toggleSys());
+        bind('btn-clear', 'click', () => clearHistory());
+        bind('btn-cam', 'click', () => openWebcam());
+        bind('task', 'input', () => replaceSmileys());
+        bind('task', 'keydown', (e) => handleKeyPress(e));
+        bind('emoji-btn', 'click', (e) => toggleEmojiPicker(e));
+        bind('send-btn', 'click', () => handleButtonClick());
+        bind('auto-btn', 'click', () => toggleAutoMode());
+        bind('max-steps', 'change', () => saveMaxSteps());
+        bind('close-webcam-btn', 'click', () => closeWebcam());
+        bind('btn-capture', 'click', () => takePicture());
+        // Max-Steps Pfeile
+        document.querySelectorAll('.max-steps-arrow').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const t = this.getAttribute('title') || '';
+                stepMaxSteps(t.includes('Erhöhen') ? 1 : -1);
+            });
+        });
+    });
+
+// Hover-Blip für alle Buttons
+document.addEventListener('mouseover', (e) => {
+    if (e.target.closest('button') || e.target.closest('.toggle-container')) Sound.hover();
+});
+

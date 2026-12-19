@@ -1,0 +1,14 @@
+# Persönliche Onboarding-Daten
+consent.md
+name.md
+username.md
+ollama_url.md
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Laufzeit-Dateien
+*.log
+*.flag
