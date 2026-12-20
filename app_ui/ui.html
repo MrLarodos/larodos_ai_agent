@@ -20,9 +20,6 @@
             <label class="setting-label" title="Temperatur (0.0–2.0): Steuert die Kreativität der Antworten. Niedrig (0.1–0.3) = sachlich, präzise und konsistent; Hoch (0.7–1.2) = kreativer, aber unberechenbarer.">
                 Temp: <input type="number" id="temp-input" value="" step="0.1" min="0" max="2" style="width: 60px;">
             </label>
-            <label class="setting-label" title="Top-P / Nucleus Sampling (0.1–1.0): Begrenzt die Wortauswahl auf die wahrscheinlichsten Wörter, deren Gesamtwahrscheinlichkeit diesen Wert erreicht. 0.9 ist der bewährte Standard (schneidet die unwahrscheinlichsten 10 % ab).">
-                Top-P: <input type="number" id="top-p-input" value="" step="0.1" min="0.1" max="1" style="width: 60px;">
-            </label>
             <label class="setting-label" title="Timeout in Sekunden: Maximale Laufzeit für einzelne Shell-Befehle (CMD) und Websuchen, bevor sie automatisch abgebrochen werden.">
                 Timeout (s): <input type="number" id="timeout-input" value="" step="10" min="10" max="1200" style="width: 65px;">
             </label>
@@ -33,10 +30,10 @@
 
 
             <label class="toggle-container" title="Kommandozeilen-Zugriff (run_command): Erlaubt dem Agenten, Linux-Befehle auf dem Server auszuführen.">
-                <input type="checkbox" id="cmd-toggle" checked> CMD
+                <input type="checkbox" id="cmd-toggle"> CMD
             </label>
             <label class="toggle-container" title="Websuche (search_internet): Erlaubt dem Agenten, aktuelle Informationen im Internet zu suchen.">
-                <input type="checkbox" id="web-toggle" checked> Internet
+                <input type="checkbox" id="web-toggle"> Internet
             </label>
             <label class="toggle-container" title="Sound-Effekte für Aktionen und Ereignisse ein-/ausschalten">
                 <input type="checkbox" id="sound-toggle" checked> Sounds
@@ -48,12 +45,18 @@
         </div>
     </div>
 
-    <div id="chat-container">
-        <div id="chat-feed"></div>
-        <div id="loading-indicator" class="spinner-ring" style="display: none;"></div>
+    <div class="chat-wrap">
+        <div id="chat-container">
+            <div id="chat-feed"></div>
+            <div id="loading-indicator" class="spinner-ring" style="display: none;"></div>
+        </div>
+        <button id="scroll-bottom-btn" class="scroll-bottom-btn" title="Nach unten springen" aria-label="Nach unten springen">
+            <svg viewBox="0 0 10 7"><path d="M0 0H10L5 7Z" fill="currentColor"/></svg>
+        </button>
     </div>
 
     <div class="input-area" id="drop-zone">
+        <div id="queue-badges" class="file-badges queue-badges"></div>
         <div id="file-badges" class="file-badges"></div>
         <div class="input-row">
             <button class="btn-cam" id="btn-cam" title="Foto mit Webcam aufnehmen">📷</button>

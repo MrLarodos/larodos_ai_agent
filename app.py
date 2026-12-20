@@ -602,10 +602,8 @@ def run():
     except (ValueError, TypeError):
         selected_ctx = ai_cfg["default_context"]
     selected_temp = data.get('temperature', ai_cfg["default_temperature"])
-    try:
-        selected_top_p = float(data.get('top_p', ai_cfg["default_top_p"]))
-    except (ValueError, TypeError):
-        selected_top_p = ai_cfg["default_top_p"]
+    # Top-P ist nicht mehr im UI einstellbar – fester Standardwert (0.9)
+    selected_top_p = ai_cfg["default_top_p"]
     try:
         selected_timeout = int(data.get('timeout', ai_cfg["default_chat_timeout"]))
     except (ValueError, TypeError):

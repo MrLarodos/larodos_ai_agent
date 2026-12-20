@@ -4,7 +4,6 @@
     const TODO_DELAY_MS = {{ todo_delay_ms }};
     const DEFAULT_MODEL_JSON = {{ default_model | tojson }};
     const DEFAULT_TEMPERATURE = {{ default_temperature }};
-    const DEFAULT_TOP_P = {{ default_top_p }};
     // Cache-Buster: beim Seitenladen frischer Zeitstempel, damit ausgetauschte Avatar-Bilder sofort sichtbar sind
     const AVATAR_CACHE_BUST = Date.now();
     const avatarSrc = (state) => `/avatar/${state}.png?t=${AVATAR_CACHE_BUST}`;
@@ -16,11 +15,9 @@
     document.addEventListener('DOMContentLoaded', function() {
         // Input-Felder
         const tempInput = document.getElementById('temp-input');
-        const topPInput = document.getElementById('top-p-input');
         const timeoutInput = document.getElementById('timeout-input');
         
         if (tempInput) tempInput.value = DEFAULT_TEMPERATURE;
-        if (topPInput) topPInput.value = DEFAULT_TOP_P;
         if (timeoutInput) timeoutInput.value = DEFAULT_TIMEOUT;
     });
 
@@ -131,6 +128,8 @@
             error() { tone(220, 0.15, 'sawtooth', 0.06); tone(165, 0.25, 'sawtooth', 0.06, 0.13); },
             /* 14) Hover-Blip */
             hover() { tone(880, 0.02, 'sine', 0.0168); },
+            /* 16) Kamera-Auslöser: kurzer, dezenter mechanischer Klick */
+            shutter() { noise(0.02, 0.03, 0, 6000); tone(2400, 0.015, 'square', 0.03); tone(1500, 0.02, 'square', 0.026, 0.045); noise(0.035, 0.022, 0.045, 3500); },
             /* 15) Fanfare */
             fanfare() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.15, 'square', 0.048, i * 0.09)); tone(1568, 0.5, 'triangle', 0.048, 0.45); }
         };
@@ -145,6 +144,48 @@
     const spinner = document.getElementById('loading-indicator');
     const sendBtn = document.getElementById('send-btn');
     const dropZone = document.getElementById('drop-zone');
+
+    // --- Smarter Auto-Scroll ---
+    const SCROLL_THRESHOLD = 60;
+    const scrollBtn = document.getElementById('scroll-bottom-btn');
+    // Merker: war der Nutzer vor dem letzten Inhalts-Zuwachs (fast) ganz unten?
+    // Wird nur bei Scroll-Events aktualisiert, damit neuer Inhalt die Prüfung nicht verfälscht.
+    let stickToBottom = true;
+    function isNearBottom() {
+        return chat.scrollHeight - chat.scrollTop - chat.clientHeight < SCROLL_THRESHOLD;
+    }
+    function updateScrollBtn() {
+        if (scrollBtn) scrollBtn.classList.toggle('visible', !stickToBottom);
+    }
+    function autoScroll(force) {
+        if (force || stickToBottom) {
+            chat.scrollTop = chat.scrollHeight;
+            stickToBottom = true;
+        }
+        updateScrollBtn();
+    }
+    chat.addEventListener('scroll', () => {
+        stickToBottom = isNearBottom();
+        updateScrollBtn();
+    });
+    if (scrollBtn) scrollBtn.addEventListener('click', () => {
+        stickToBottom = true;
+        chat.scrollTop = chat.scrollHeight;
+        updateScrollBtn();
+    });
+
+    // --- Auto-Grow Textfeld ---
+    function autoGrowTask() {
+        taskInput.style.height = 'auto';
+        const maxH = 182;
+        const h = Math.max(48, Math.min(taskInput.scrollHeight, maxH));
+        taskInput.style.height = h + 'px';
+        taskInput.style.overflowY = taskInput.scrollHeight > maxH ? 'auto' : 'hidden';
+    }
+    function resetTaskHeight() {
+        taskInput.style.height = '';
+        taskInput.style.overflowY = '';
+    }
 
     let currentController = null;
     let autoMode = false;
@@ -233,6 +274,7 @@
             dataUrl: dataUrl
         });
 
+        Sound.shutter();
         renderBadges();
         closeWebcam();
         taskInput.focus();
@@ -411,7 +453,7 @@
 
     function toggleSys() {
         chat.classList.toggle('hide-sys', !document.getElementById('sys-toggle').checked);
-        chat.scrollTop = chat.scrollHeight;
+        autoScroll();
     }
 
     function toggleThink(fromUser) {
@@ -420,7 +462,7 @@
             userWantsThinking = checked;
         }
         chat.classList.toggle('hide-think', !checked);
-        chat.scrollTop = chat.scrollHeight;
+        autoScroll();
     }
 
     document.addEventListener('click', (e) => {
@@ -623,12 +665,42 @@
         }
     }
 
+    function renderQueueBadges() {
+        const container = document.getElementById('queue-badges');
+        if (!container) return;
+        container.innerHTML = '';
+        queuedMessages.forEach(m => {
+            if (m.auto) return;
+            const badge = document.createElement('div');
+            badge.className = 'file-badge queue-badge';
+            const raw = (m.text || '').replace(/\s+/g, ' ').trim();
+            const preview = raw ? (raw.length > 40 ? raw.slice(0, 40) + '…' : raw) : '(Nur Datei)';
+            const textSpan = document.createElement('span');
+            textSpan.textContent = `📥 ${preview}`;
+            textSpan.title = m.text || '';
+            const removeSpan = document.createElement('span');
+            removeSpan.className = 'file-badge-remove';
+            removeSpan.title = 'Aus Queue entfernen';
+            removeSpan.textContent = '✖';
+            removeSpan.onclick = () => {
+                const idx = queuedMessages.indexOf(m);
+                if (idx !== -1) queuedMessages.splice(idx, 1);
+                renderQueueBadges();
+            };
+            badge.appendChild(textSpan);
+            badge.appendChild(removeSpan);
+            container.appendChild(badge);
+        });
+    }
+
     function enqueueCurrentInput() {
         const t = taskInput.value.trim();
         if (!t && attachedFiles.length === 0) return;
         const filesCopy = attachedFiles.slice();
         queuedMessages.push({text: t, files: filesCopy, auto: false});
         taskInput.value = '';
+        resetTaskHeight();
+        renderQueueBadges();
         attachedFiles = [];
         renderBadges();
         appendHTML('<div class="msg-wrapper system-wrapper"><div class="msg system">📥 Nachricht in Queue (' + queuedMessages.length + '), wird nach aktuellem Lauf gesendet.</div></div>');
@@ -700,6 +772,7 @@
         ta.focus();
         const pos = start + em.length;
         ta.setSelectionRange(pos, pos);
+        autoGrowTask();
     }
     // --- Auto-Smiley-Ersatz: Text emoticons -> echte Emojis ---
     const SMILEY_MAP = [
@@ -901,7 +974,7 @@
 
     function appendHTML(htmlString) {
         feed.insertAdjacentHTML('beforeend', htmlString);
-        chat.scrollTop = chat.scrollHeight;
+        autoScroll();
     }
 
     async function clearHistory() {
@@ -955,14 +1028,14 @@
                 : `<div class="msg-wrapper user-wrapper"><div class="msg user"><div class="msg-head"><b>${escapeHtml(USER_NAME)}</b><span class="msg-time">${sentTime}</span></div>${userMsgHtml}</div></div>`
         );
 
-        if (explicitText === null) taskInput.value = '';
+        if (explicitText === null) { taskInput.value = ''; resetTaskHeight(); }
         if (explicitFiles === null) {
             attachedFiles = [];
             renderBadges();
         }
 
         spinner.style.display = 'block';
-        chat.scrollTop = chat.scrollHeight;
+        autoScroll(true);
 
         currentController = new AbortController();
         setGeneratingState(true);
@@ -1016,7 +1089,7 @@
             }
             currentMsgNode.querySelector('.content').innerHTML = rendered || '<span class="pulse">...</span>';
             streamingThoughtBox = ensureThoughtBox(currentMsgNode, aiThinking, aiThinkingDone);
-            chat.scrollTop = chat.scrollHeight;
+            autoScroll();
         };
 
         try {
@@ -1032,7 +1105,6 @@
                     think_supported: currentModelSupportsThinking,
                     context: parseInt(document.getElementById('ctx-select').value, 10),
                     temperature: parseFloat(document.getElementById('temp-input').value),
-                    top_p: parseFloat(document.getElementById('top-p-input').value),
                     timeout: parseInt(document.getElementById('timeout-input').value, 10),
                     use_cmd: document.getElementById('cmd-toggle').checked,
                     use_web: document.getElementById('web-toggle').checked,
@@ -1098,7 +1170,7 @@
                         currentWrapperNode.appendChild(currentAvatarImg);
                         currentWrapperNode.appendChild(currentMsgNode);
                         feed.appendChild(currentWrapperNode);
-                        chat.scrollTop = chat.scrollHeight;
+                        autoScroll();
 
                     } else if (data.type === 'thinking') {
                         aiThinking += data.text;
@@ -1143,7 +1215,7 @@
                         }
                         node.textContent = data.text || '';
                         node.classList.toggle('pulse', !!data.active);
-                        chat.scrollTop = chat.scrollHeight;
+                        autoScroll();
 
                     } else if (data.type === 'msg_status') {
                         aiToolStatus = data.text || '';
@@ -1174,7 +1246,7 @@
                         node.appendChild(detailEl);
                         wrapper.appendChild(node);
                         feed.appendChild(wrapper);
-                        chat.scrollTop = chat.scrollHeight;
+                        autoScroll();
 
                     } else if (data.type === 'tool_output') {
                         const node = document.getElementById(`tool-${data.id}`);
@@ -1191,7 +1263,7 @@
                             details.appendChild(summary);
                             details.appendChild(pre);
                             node.appendChild(details);
-                            chat.scrollTop = chat.scrollHeight;
+                            autoScroll();
                         }
 
                     }
@@ -1231,6 +1303,7 @@
             }
             if (queuedMessages.length > 0) {
                 const next = queuedMessages.shift();
+                renderQueueBadges();
                 setTimeout(() => runTask(next.auto, next.text, next.files), 300);
             } else if (autoMode) {
                 scheduleAutoTimer();
@@ -1260,7 +1333,7 @@
         bind('sys-toggle', 'change', () => toggleSys());
         bind('btn-clear', 'click', () => clearHistory());
         bind('btn-cam', 'click', () => openWebcam());
-        bind('task', 'input', () => replaceSmileys());
+        bind('task', 'input', () => { replaceSmileys(); autoGrowTask(); });
         bind('task', 'keydown', (e) => handleKeyPress(e));
         bind('emoji-btn', 'click', (e) => toggleEmojiPicker(e));
         bind('send-btn', 'click', () => handleButtonClick());
