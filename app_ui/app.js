@@ -1,5 +1,5 @@
 // Template-Variablen (werden von Flask ersetzt)
-    const AVATAR_NAME = "{{ avatar_name }}";
+    let AVATAR_NAME = "{{ avatar_name }}";
     const USER_NAME = {{ user_name | tojson }};
     const TODO_DELAY_MS = {{ todo_delay_ms }};
     const DEFAULT_MODEL_JSON = {{ default_model | tojson }};
@@ -129,7 +129,7 @@
             /* 14) Hover-Blip */
             hover() { tone(880, 0.02, 'sine', 0.0168); },
             /* 16) Kamera-Auslöser: kurzer, dezenter mechanischer Klick */
-            shutter() { noise(0.02, 0.03, 0, 6000); tone(2400, 0.015, 'square', 0.03); tone(1500, 0.02, 'square', 0.026, 0.045); noise(0.035, 0.022, 0.045, 3500); },
+            shutter() { noise(0.02, 0.35, 0, 6000); tone(2400, 0.015, 'square', 0.4); tone(1500, 0.02, 'square', 0.35, 0.045); noise(0.035, 0.25, 0.045, 3500); },
             /* 15) Fanfare */
             fanfare() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.15, 'square', 0.048, i * 0.09)); tone(1568, 0.5, 'triangle', 0.048, 0.45); }
         };
@@ -175,16 +175,24 @@
     });
 
     // --- Auto-Grow Textfeld ---
+    const TASK_MIN_H = 48;
+    const TASK_MAX_H = 182;
+    function updateTaskPlaceholder(name) {
+        if (name) AVATAR_NAME = name;
+        taskInput.placeholder = `Gib ${AVATAR_NAME} einen Auftrag... (Dateien per Drag & Drop oder Copy/Paste einfügen)`;
+    }
+    updateTaskPlaceholder();
     function autoGrowTask() {
-        taskInput.style.height = 'auto';
-        const maxH = 182;
-        const h = Math.max(48, Math.min(taskInput.scrollHeight, maxH));
+        // Auf 0 setzen, damit scrollHeight die reine Inhaltshöhe (inkl. Padding) liefert
+        taskInput.style.height = '0px';
+        const needed = taskInput.scrollHeight;
+        const h = Math.max(TASK_MIN_H, Math.min(needed, TASK_MAX_H));
         taskInput.style.height = h + 'px';
-        taskInput.style.overflowY = taskInput.scrollHeight > maxH ? 'auto' : 'hidden';
+        taskInput.style.overflowY = needed > TASK_MAX_H ? 'auto' : 'hidden';
     }
     function resetTaskHeight() {
-        taskInput.style.height = '';
-        taskInput.style.overflowY = '';
+        taskInput.style.height = TASK_MIN_H + 'px';
+        taskInput.style.overflowY = 'hidden';
     }
 
     let currentController = null;
@@ -685,6 +693,10 @@
             removeSpan.onclick = () => {
                 const idx = queuedMessages.indexOf(m);
                 if (idx !== -1) queuedMessages.splice(idx, 1);
+                if (m.noticeEl) {
+                    m.noticeEl.remove();
+                    m.noticeEl = null;
+                }
                 renderQueueBadges();
             };
             badge.appendChild(textSpan);
@@ -697,13 +709,15 @@
         const t = taskInput.value.trim();
         if (!t && attachedFiles.length === 0) return;
         const filesCopy = attachedFiles.slice();
-        queuedMessages.push({text: t, files: filesCopy, auto: false});
+        const entry = {text: t, files: filesCopy, auto: false, noticeEl: null};
+        queuedMessages.push(entry);
         taskInput.value = '';
         resetTaskHeight();
         renderQueueBadges();
         attachedFiles = [];
         renderBadges();
         appendHTML('<div class="msg-wrapper system-wrapper"><div class="msg system">📥 Nachricht in Queue (' + queuedMessages.length + '), wird nach aktuellem Lauf gesendet.</div></div>');
+        entry.noticeEl = feed.lastElementChild;
     }
 
     function handleButtonClick() {
@@ -1303,6 +1317,10 @@
             }
             if (queuedMessages.length > 0) {
                 const next = queuedMessages.shift();
+                if (next.noticeEl) {
+                    next.noticeEl.remove();
+                    next.noticeEl = null;
+                }
                 renderQueueBadges();
                 setTimeout(() => runTask(next.auto, next.text, next.files), 300);
             } else if (autoMode) {

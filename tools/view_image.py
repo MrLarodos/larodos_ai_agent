@@ -92,7 +92,10 @@ SCHEMA = {
         "name": "view_image",
         "description": (
             "Analysiert eine Bilddatei lokal: Metadaten (Format, Groesse, Modus, EXIF) "
-            "und OCR-Text (deu+eng). Alternativ kann ein Ordner gelistet werden."
+            "und OCR-Text (deu+eng). Alternativ kann ein Ordner gelistet werden. "
+            "WICHTIG: Dieses Tool ist AUSSCHLIESSLICH fuer Bilddateien auf der Festplatte gedacht – "
+            "NIEMALS fuer Bilder, die bereits direkt in der Chat-Nachricht angehaengt sind "
+            "(diese siehst du direkt als Modell)."
         ),
         "parameters": {
             "type": "object",

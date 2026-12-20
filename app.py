@@ -645,7 +645,13 @@ def run():
             f"{task_text}"
         )
 
-    user_msg = {"role": "user", "content": task_text if task_text.strip() else "Dateiupload."}
+    if task_text.strip():
+        _fallback_content = task_text
+    elif images:
+        _fallback_content = "Bild direkt im Chat angehängt."
+    else:
+        _fallback_content = "Dateiupload."
+    user_msg = {"role": "user", "content": _fallback_content}
     if images:
         user_msg["images"] = images
     chat_history.append(user_msg)

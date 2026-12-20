@@ -115,7 +115,10 @@ SCHEMA = {
         "name": "see_image",
         "description": (
             "Laesst ein Vision-Modell (Ollama) ein Bild auf der Platte WIRKLICH visuell "
-            "beschreiben. Nutze dies, wenn du ein Bild wirklich sehen musst (nicht nur Metadaten/OCR)."
+            "beschreiben. Nutze dies, wenn du ein Bild wirklich sehen musst (nicht nur Metadaten/OCR). "
+            "WICHTIG: Dieses Tool ist AUSSCHLIESSLICH fuer Bilddateien auf der Festplatte gedacht – "
+            "NIEMALS fuer Bilder, die bereits direkt in der Chat-Nachricht angehaengt sind "
+            "(diese siehst du direkt als Modell)."
         ),
         "parameters": {
             "type": "object",
