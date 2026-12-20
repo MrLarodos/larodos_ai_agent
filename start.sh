@@ -46,6 +46,21 @@ if ! befüllt name.md; then
 fi
 KI_NAME="$(grep -m1 '[^[:space:]]' "$DIR/name.md")"
 
+# --- 1b) Avatar-Geschlecht (männlich/weiblich) ---
+if ! befüllt avatar_gender.md; then
+    while true; do
+        read -rp "Soll $KI_NAME ein männlicher oder weiblicher Avatar sein? (m/w) " AVATAR_GENDER_INPUT || exit 1
+        case "$AVATAR_GENDER_INPUT" in
+            [mM]) AVATAR_GENDER="male"; break ;;
+            [wW]) AVATAR_GENDER="female"; break ;;
+            *) echo "Bitte m oder w eingeben." ;;
+        esac
+    done
+    echo "$AVATAR_GENDER" > "$DIR/avatar_gender.md"
+    echo "✓ Gespeichert in avatar_gender.md: $AVATAR_GENDER"
+    echo ""
+fi
+
 # --- 2) Name des Nutzers ---
 if ! befüllt username.md; then
     read -rp "Wie soll $KI_NAME Dich nennen? " USER_NAME_INPUT

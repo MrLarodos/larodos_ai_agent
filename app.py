@@ -171,7 +171,10 @@ def load_avatar_states():
 def get_avatar_context():
     states = load_avatar_states()
     states_list = "\n".join([f"- {state}: {desc}" for state, desc in states.items()])
-    return f"""Bilder liegen im Ordner 'avatar/<zustand>.png'.
+    gender = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "avatar_gender.md"), "male").strip().lower()
+    if gender not in ("male", "female"):
+        gender = "male"
+    return f"""Bilder liegen im Ordner 'avatar/avatar_{gender}/<zustand>.png' (je nach Auswahl in avatar_gender.md gibt es die Unterordner 'avatar/avatar_male/' und 'avatar/avatar_female/'; aktuell aktiv: {gender}).
 Wähle für jede deiner Antworten stets genau einen passenden Zustand aus dieser Liste:
 {states_list}
 
@@ -424,7 +427,10 @@ def get_avatar(filename):
         else:
             state_name = "neutral"
             filename = "neutral.png"
-    return send_from_directory(AVATAR_DIR, filename)
+    gender = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "avatar_gender.md"), "male").strip().lower()
+    if gender not in ("male", "female"):
+        gender = "male"
+    return send_from_directory(os.path.join(AVATAR_DIR, f"avatar_{gender}"), filename)
 
 
 

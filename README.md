@@ -56,8 +56,9 @@ Startskripten. Die App läuft ausschließlich über diese `.venv` (vermeidet auc
 Beim **allerersten Start** führt das Skript ein kurzes Onboarding durch:
 
 1. **Name der KI** – wie soll Dein Avatar heißen?
-2. **Dein Name** – wie soll die KI Dich ansprechen?
-3. **Ollama-URL** – wird live geprüft (Default: `http://localhost:11434`)
+2. **Avatar-Geschlecht** – männlich oder weiblich (`m`/`w`)
+3. **Dein Name** – wie soll die KI Dich ansprechen?
+4. **Ollama-URL** – wird live geprüft (Default: `http://localhost:11434`)
 
 > 💡 **Empfohlenes Modell: `qwen4:latest`** – es hat sich in unseren Tests als das leistungsstärkste für dieses Framework erwiesen (beste Ergebnisse bei Tool-Calling, Logik und Deutsch). Es ist auch der Default in `ai_call.py`. Einholen mit: `ollama pull qwen4:latest`
 
@@ -72,6 +73,7 @@ Danach im Browser öffnen: **http://127.0.0.1:8080**
 |-------|-------|
 | `name.md` | Name der KI |
 | `consent.md` | Vermerk der Disclaimer-Zustimmung (beim ersten Start erzeugt) |
+| `avatar_gender.md` | Avatar-Geschlecht (`male` oder `female`) – bestimmt den Bilderordner |
 | `username.md` | Name des Nutzers |
 | `ollama_url.md` | Ollama-Endpunkt (Host:Port) |
 | `role.md` | Rolle/Verhalten der KI |
@@ -106,6 +108,8 @@ larodos_ai_agent/
 ├── ai_call.py          # Anbindung an Ollama
 ├── app_ui/             # Web-Frontend (HTML/JS/CSS)
 ├── avatar/             # Avatar-Bilder
+│   ├── avatar_male/    # Männliche Avatar-Bilder
+│   └── avatar_female/  # Weibliche Avatar-Bilder
 ├── tools/              # Werkzeug-Module
 ├── projects/           # Ein Ordner pro Projekt mit projekt.md
 │   └── avatar_gen/     # Avatar-Generator (siehe Hinweis unten)

@@ -46,7 +46,7 @@ if not defined KI_NAME (
     echo Willkommen! Noch ist nichts eingerichtet – wir legen los.
     echo.
 ) else (
-    goto username
+    goto gender
 )
 :ask_name
 set "KI_NAME="
@@ -57,6 +57,27 @@ if not defined KI_NAME (
 )
 > "%~dp0name.md" echo !KI_NAME!
 echo ✓ Gespeichert in name.md: !KI_NAME!
+echo.
+
+:gender
+set AVATAR_GENDER=
+if exist "%~dp0avatar_gender.md" (
+    for /f "usebackq delims=" %%L in ("%~dp0avatar_gender.md") do if not defined AVATAR_GENDER set AVATAR_GENDER=%%L
+)
+if defined AVATAR_GENDER goto username
+:ask_gender
+set "AVATAR_GENDER_INPUT="
+set /p "AVATAR_GENDER_INPUT=Soll !KI_NAME! ein männlicher oder weiblicher Avatar sein? (m/w) "
+if /i "!AVATAR_GENDER_INPUT!"=="m" (
+    set "AVATAR_GENDER=male"
+) else if /i "!AVATAR_GENDER_INPUT!"=="w" (
+    set "AVATAR_GENDER=female"
+) else (
+    echo Bitte m oder w eingeben.
+    goto ask_gender
+)
+> "%~dp0avatar_gender.md" echo !AVATAR_GENDER!
+echo ✓ Gespeichert in avatar_gender.md: !AVATAR_GENDER!
 echo.
 
 :username
