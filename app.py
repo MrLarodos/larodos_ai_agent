@@ -35,6 +35,8 @@ os.makedirs(AVATAR_DIR, exist_ok=True)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 AUTO_LOG = os.path.join(BASE_DIR, "auto.log")
+TOOL_LOG = os.path.join(BASE_DIR, "tool.log")
+TOOL_LOG_MAX_CHARS = 1500
 auto_active = False
 last_activity = datetime.datetime.now()
 
@@ -93,6 +95,24 @@ def log_auto(msg):
             f.write(f"- {now}: {msg}\n")
     except Exception as e:
         print(f"auto.log Fehler: {e}")
+
+
+def log_tool(tool_name, args, output, error=False):
+    text = str(output)
+    if len(text) > TOOL_LOG_MAX_CHARS:
+        text = text[:TOOL_LOG_MAX_CHARS] + " [...]"
+    try:
+        entry = {
+            "ts": datetime.datetime.now().isoformat(timespec="seconds"),
+            "tool": tool_name,
+            "args": args,
+            "error": bool(error),
+            "output": text,
+        }
+        with open(TOOL_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+    except Exception as e:
+        print(f"tool.log Fehler: {e}")
 
 
 
@@ -953,9 +973,11 @@ def run():
 
                     try:
                         feedback = mod.execute(args, tool_ctx)
+                        log_tool(name, args, feedback)
                     except Exception as e:
                         feedback = f"FEHLER bei Tool '{name}': {str(e)}"
                         done_label = "⚠️ Tool-Fehler"
+                        log_tool(name, args, feedback, error=True)
 
                     if name == "finish_task":
                         done_labels.append(done_label)
