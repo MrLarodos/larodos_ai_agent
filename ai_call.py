@@ -112,15 +112,29 @@ def _get_model_info(model):
             if isinstance(values, list):
                 supports = any(v is not False for v in values)
 
+        context_length = None
+        model_info = info.get("model_info")
+        if isinstance(model_info, dict):
+            for key, value in model_info.items():
+                if (
+                    key.endswith(".context_length")
+                    and isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value > 0
+                ):
+                    context_length = value
+                    break
+
         return {
             "supports_thinking": supports,
             "capabilities": caps,
             "thinking": thinking_meta,
+            "context_length": context_length,
         }
     except Exception:
         low = model.lower()
         fallback = any(k in low for k in THINKING_FALLBACK_KEYWORDS)
-        return {"supports_thinking": fallback, "fallback": True}
+        return {"supports_thinking": fallback, "fallback": True, "context_length": None}
 
 
 def _stream_chat(

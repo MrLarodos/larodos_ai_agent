@@ -390,16 +390,52 @@
         const thinkToggle = document.getElementById('think-toggle');
         const thinkContainer = document.getElementById('think-toggle-container');
         let supports = false;
+        let contextLength = null;
 
         try {
             const res = await fetch('/model_info?model=' + encodeURIComponent(modelName));
             if (res.ok) {
                 const info = await res.json();
                 supports = !!info.supports_thinking;
+                contextLength = Number.isInteger(info.context_length) && info.context_length > 0 ? info.context_length : null;
             }
         } catch (e) {
             const low = modelName.toLowerCase();
             supports = low.includes('qwen') || low.includes('gemma') || low.includes('deepseek') || low.includes('think') || low.includes('reason');
+        }
+
+        const ctxSelect = document.getElementById('ctx-select');
+        if (ctxSelect) {
+            const steps = [4096, 8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576];
+            let options;
+            if (contextLength) {
+                options = steps.filter(s => s <= contextLength);
+                if (options.length === 0 || contextLength > options[options.length - 1]) {
+                    options.push(contextLength);
+                }
+            } else {
+                options = steps.filter(s => s <= 262144);
+            }
+
+            const previous = parseInt(ctxSelect.value, 10);
+            ctxSelect.innerHTML = '';
+            for (const val of options) {
+                const opt = document.createElement('option');
+                opt.value = String(val);
+                opt.textContent = formatCtxLimit(val);
+                ctxSelect.appendChild(opt);
+            }
+
+            let selected;
+            if (options.includes(previous)) {
+                selected = previous;
+            } else {
+                const smaller = options.filter(v => v < previous);
+                if (smaller.length) selected = smaller[smaller.length - 1];
+                else if (options.includes(32768)) selected = 32768;
+                else selected = options[0];
+            }
+            ctxSelect.value = String(selected);
         }
 
         currentModelSupportsThinking = supports;
