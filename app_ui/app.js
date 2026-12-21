@@ -148,9 +148,9 @@
     // --- Smarter Auto-Scroll ---
     const SCROLL_THRESHOLD = 60;
     const scrollBtn = document.getElementById('scroll-bottom-btn');
-    // Merker: war der Nutzer vor dem letzten Inhalts-Zuwachs (fast) ganz unten?
-    // Wird nur bei Scroll-Events aktualisiert, damit neuer Inhalt die Prüfung nicht verfälscht.
+    // Merker: klebt der Chat unten? Löst sich erst bei echtem Hochscrollen.
     let stickToBottom = true;
+    let lastScrollTop = 0;
     function isNearBottom() {
         return chat.scrollHeight - chat.scrollTop - chat.clientHeight < SCROLL_THRESHOLD;
     }
@@ -159,20 +159,30 @@
     }
     function autoScroll(force) {
         if (force || stickToBottom) {
-            chat.scrollTop = chat.scrollHeight;
             stickToBottom = true;
+            chat.scrollTo({ top: chat.scrollHeight, behavior: 'instant' });
+            lastScrollTop = chat.scrollTop;
         }
         updateScrollBtn();
     }
     chat.addEventListener('scroll', () => {
-        stickToBottom = isNearBottom();
+        const currentTop = chat.scrollTop;
+        if (isNearBottom()) {
+            stickToBottom = true;
+        } else if (currentTop < lastScrollTop - 2) {
+            // Nur abschalten, wenn der Nutzer wirklich nach oben gescrollt hat
+            stickToBottom = false;
+        }
+        lastScrollTop = currentTop;
         updateScrollBtn();
     });
     if (scrollBtn) scrollBtn.addEventListener('click', () => {
-        stickToBottom = true;
-        chat.scrollTop = chat.scrollHeight;
-        updateScrollBtn();
+        autoScroll(true);
     });
+    // Mitscrollen bei jeder Größenänderung (Avatar-Bilder, Stats, Tool-Aufrufe, Fehler)
+    new ResizeObserver(() => {
+        if (stickToBottom) autoScroll();
+    }).observe(feed);
 
     // --- Auto-Grow Textfeld ---
     const TASK_MIN_H = 48;
