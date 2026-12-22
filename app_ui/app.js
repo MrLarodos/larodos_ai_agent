@@ -834,26 +834,48 @@
         ta.setSelectionRange(pos, pos);
         autoGrowTask();
     }
+
     // --- Auto-Smiley-Ersatz: Text emoticons -> echte Emojis ---
     const SMILEY_MAP = [
-        ['<3', '❤️'],
-        [':-D', '😄'], [':D', '😄'],
-        [";')", '🥲'], [";'-)", '🥲'], [";'-(", '😢'], [";'", '😢'],
-        [';)','😉'], [';-)', '😉'], ['\':)', '😎'], [':-)', '😊'], [':)', '😊'], ['(:', '😊'],
-        [';(', '🥲'], [':(', '🙁'],
-        [':-o', '😧'], [':-O', '😱'], [':O', '😨'], [':o)', '🤡'], [':O)', '🤡'], ['x-o', '😵'], ['x-O', '😵'],
-        [';-P', '😜'], [':-P', '😜'], [':P', '😜'],
-        ['8-)', '🤓'],
-        ['<//3', '💔'],
-        ['8-)', '🤓'], [':-*', '😘'], [':-)', '😘'], [':*', '😘'],
-        ['^_^', '😆'], ['-_-', '😑'],
-        ['T_T', '😢'], ['\'>\'<', '😭'],
-        ['|-) ', '😅'],
+        // Herzen & Symbole
+        ['<//3', '💔'], ['</3', '💔'], ['<3', '❤️'],
         ['@};-', '🌹'],
-        ['<)', '👍'], ['(>', '👎'],
-        ['(y)', '🙆'], ['(n)', '🙅'],
-        ['\u00bd(\u0059)', '🤙']
+
+        // Weinen & Rührung (mit : und ;)
+        [":'-(", '😢'], [":'(", '😢'], [";'-(", '😢'], [";'(", '😢'],
+        [":'-)", '🥲'], [":')", '🥲'], [";'-)", '🥲'], [";')", '🥲'],
+        ['T_T', '😢'], ["'>'<", '😭'],
+
+        // Lachen, Grinsen, Zwinkern
+        [':-D', '😄'], [':D', '😄'], ['xD', '😆'], ['XD', '😆'],
+        ['^_^', '😆'],
+        [';-)', '😉'], [';)', '😉'],
+        [':-)', '😊'], [':)', '😊'], ['(:', '😊'],
+        ["':)", '😎'], ['B-)', '😎'], ['8-)', '🤓'],
+
+        // Zunge, Kuss, Grimassen
+        [';-P', '😜'], [';P', '😜'], [';-p', '😜'], [';p', '😜'],
+        [':-P', '😛'], [':P', '😛'], [':-p', '😛'], [':p', '😛'],
+        [':-*', '😘'], [':*', '😘'],
+        [':o)', '🤡'], [':O)', '🤡'],
+        [':-O', '😱'], [':-o', '😧'], [':O', '😨'],
+        ['x-o', '😵'], ['x-O', '😵'], ['X-O', '😵'],
+        ['-_-', '😑'], [':-|', '😐'], [':|', '😐'],
+        [':-(', '🙁'], [':(', '🙁'], [';(', '🥲'],
+
+        // Gesten
+        ['(y)', '👍'], ['(n)', '👎']
     ];
+
+    const LATEX_ARROW_MAP = [
+        ['$\\leftrightarrow$', '↔'], ['$\\Leftrightarrow$', '⇔'],
+        ['$\\updownarrow$', '↕'],    ['$\\Updownarrow$', '⇕'],
+        ['$\\rightarrow$', '→'],     ['$\\Rightarrow$', '⇒'],
+        ['$\\leftarrow$', '←'],      ['$\\Leftarrow$', '⇐'],
+        ['$\\uparrow$', '↑'],        ['$\\Uparrow$', '⇑'],
+        ['$\\downarrow$', '↓'],      ['$\\Downarrow$', '⇓']
+    ];
+
     function replaceSmileys() {
         const ta = document.getElementById('task');
         if (!ta) return;
@@ -1009,12 +1031,27 @@
             i++;
         }
 
-        let safeText = escapeHtml(stripped.join('\n'));
-        safeText = safeText.replace(/`([^`\n]+?)`/g, (_, code) => {
+        // 1. Inline-Code auslagern (Inhalt direkt escapen), damit darin nichts ersetzt wird
+        let safeText = stripped.join('\n').replace(/`([^`\n]+?)`/g, (_, code) => {
             const token = `@@INLINECODE_${placeholders.length}@@`;
-            placeholders.push({token, html: '<code class="md-inline">' + code + '</code>'});
+            placeholders.push({token, html: '<code class="md-inline">' + escapeHtml(code) + '</code>'});
             return token;
         });
+
+        // 2. LaTeX-Pfeile und Smileys ersetzen (VOR escapeHtml, damit z.B. <3 noch greift)
+        for (const [ascii, replacement] of LATEX_ARROW_MAP) {
+            if (safeText.includes(ascii)) {
+                safeText = safeText.split(ascii).join(replacement);
+            }
+        }
+        for (const [ascii, emoji] of SMILEY_MAP) {
+            if (safeText.includes(ascii)) {
+                safeText = safeText.split(ascii).join(emoji);
+            }
+        }
+
+        // 3. Erst jetzt escapen
+        safeText = escapeHtml(safeText);
 
         safeText = safeText
             .replace(/&lt;think&gt;/g, '<div class="thought-box done"><div class="thought-head"><span class="thought-label">✅ Denken</span><span class="thought-pole"></span></div><div class="thought-body">')
@@ -1110,7 +1147,7 @@
         let aiToolStatus = '';
         let aiToolStatusActive = false;
 
-        const stripAvatarTag = (s) => s.replace(/\[avatar:[a-zA-Z0-9_.-]+\]\s*/g, '').replace(/;P/g, '😜');
+        const stripAvatarTag = (s) => s.replace(/\[avatar:[a-zA-Z0-9_.-]+\]\s*/g, '');
 
         // Persistente Denken-Box: Element wird nur einmal erzeugt, damit die Barberpole-Animation nicht bei jedem Token neu startet
         const ensureThoughtBox = (msgNode, thinking, thinkingDone) => {
