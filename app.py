@@ -22,6 +22,7 @@ USER_NAME = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)
 TODO_DELAY_MS = 30000          # Pause nach abgeschlossenem Todo (30 Sekunden)
 FREIZEIT_DELAY_MS = 300000     # Pause im Freizeitmodus bei 0 Todos (5 Minuten)
 LOOP_REPEAT_THRESHOLD = 3      # Ab X identischen Tool-Calls in Folge Loop-Alarm auslösen
+LOOP_MAX_PATTERN_LEN = 3       # Maximale Länge wiederkehrender Tool-Call-Muster (A / A,B / A,B,C)
 
 # --- Kontext- & Komprimierungs-Konfiguration ---
 SUMMARY_THRESHOLD = 0.75       # Ab 75 % Kontext-Auslastung automatisch komprimieren
@@ -703,8 +704,7 @@ def run():
         global chat_history, history_summary, last_prompt_tokens, last_history_len
         max_steps = load_config().get("max_steps", 25)
         step = 0
-        last_tool_sig = None
-        same_tool_count = 0
+        recent_tool_sigs = []
         loop_aborted = False
 
         # System-Prompt EINMAL vor der Schleife bauen, damit der Ollama KV-Cache bei Tool-Schritten intakt bleibt
@@ -908,31 +908,54 @@ def run():
                     normalized_calls.append({"name": tc_name, "arguments": tc_args})
 
                 current_tool_sig = json.dumps(normalized_calls, sort_keys=True, ensure_ascii=False)
-                if current_tool_sig == last_tool_sig:
-                    same_tool_count += 1
-                else:
-                    last_tool_sig = current_tool_sig
-                    same_tool_count = 1
+                step_tool_names = ", ".join(dict.fromkeys(c["name"] for c in normalized_calls if c["name"])) or "unbekannt"
+                recent_tool_sigs.append((current_tool_sig, step_tool_names))
 
-                if same_tool_count >= LOOP_REPEAT_THRESHOLD:
-                    tool_names = ", ".join(dict.fromkeys(c["name"] for c in normalized_calls if c["name"])) or "unbekannt"
+                detected_pattern_len = 0
+                for pattern_len in range(1, LOOP_MAX_PATTERN_LEN + 1):
+                    if len(recent_tool_sigs) >= pattern_len * LOOP_REPEAT_THRESHOLD:
+                        window = [sig for sig, _ in recent_tool_sigs[-pattern_len * LOOP_REPEAT_THRESHOLD:]]
+                        blocks = [
+                            window[i * pattern_len:(i + 1) * pattern_len]
+                            for i in range(LOOP_REPEAT_THRESHOLD)
+                        ]
+                        if all(block == blocks[0] for block in blocks):
+                            detected_pattern_len = pattern_len
+                            break
+
+                if detected_pattern_len > 0:
+                    if detected_pattern_len == 1:
+                        tool_names = step_tool_names
+                    else:
+                        tool_names = " → ".join(names for _, names in recent_tool_sigs[-detected_pattern_len:])
                     for c in normalized_calls:
+                        if detected_pattern_len == 1:
+                            abort_content = (
+                                f"LOOP DETECTION ALARM: Tool-Aufruf '{c['name']}' wurde {LOOP_REPEAT_THRESHOLD}x in Folge "
+                                f"mit exakt identischen Parametern wiederholt und automatisch gestoppt."
+                            )
+                        else:
+                            abort_content = (
+                                f"LOOP DETECTION ALARM: Das Muster '{tool_names}' wurde {LOOP_REPEAT_THRESHOLD}x in Folge "
+                                f"mit exakt identischen Parametern wiederholt (aktueller Tool-Aufruf: '{c['name']}') "
+                                f"und automatisch gestoppt."
+                            )
                         abort_tool_msg = {
                             "role": "tool",
-                            "content": (
-                                f"LOOP DETECTION ALARM: Tool-Aufruf '{c['name']}' wurde {same_tool_count}x in Folge "
-                                f"mit exakt identischen Parametern wiederholt und automatisch gestoppt."
-                            ),
+                            "content": abort_content,
                         }
                         messages.append(abort_tool_msg)
                         chat_history.append(abort_tool_msg)
 
-                    log_auto(f"Loop-Detection: {same_tool_count}x identischer Tool-Call ({tool_names}) – Schleife unterbrochen.")
+                    if detected_pattern_len == 1:
+                        log_auto(f"Loop-Detection: {LOOP_REPEAT_THRESHOLD}x identischer Tool-Call ({tool_names}) – Schleife unterbrochen.")
+                    else:
+                        log_auto(f"Loop-Detection: Muster der Länge {detected_pattern_len} ({tool_names}) {LOOP_REPEAT_THRESHOLD}x wiederholt – Schleife unterbrochen.")
                     if not visible_text:
                         yield json.dumps({"type": "msg_status", "text": "🔁 Schleife erkannt – gestoppt", "active": False}) + "\n"
                     yield json.dumps({
                         "type": "loop_detected",
-                        "count": same_tool_count,
+                        "count": LOOP_REPEAT_THRESHOLD,
                         "tools": tool_names,
                     }) + "\n"
                     loop_aborted = True
