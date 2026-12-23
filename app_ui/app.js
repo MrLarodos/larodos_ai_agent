@@ -131,7 +131,9 @@
             /* 16) Kamera-Auslöser: kurzer, dezenter mechanischer Klick */
             shutter() { noise(0.02, 0.35, 0, 6000); tone(2400, 0.015, 'square', 0.4); tone(1500, 0.02, 'square', 0.35, 0.045); noise(0.035, 0.25, 0.045, 3500); },
             /* 15) Fanfare */
-            fanfare() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.15, 'square', 0.048, i * 0.09)); tone(1568, 0.5, 'triangle', 0.048, 0.45); }
+            fanfare() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.15, 'square', 0.048, i * 0.09)); tone(1568, 0.5, 'triangle', 0.048, 0.45); },
+            /* 17) Chat leeren: kurzer Abwärts-Wusch */
+            clear() { noise(0.14, 0.045, 0, 1400); tone(320, 0.14, 'triangle', 0.06, 0, 110); }
         };
     })();
 
@@ -391,7 +393,42 @@
             opt.selected = true;
             select.appendChild(opt);
         }
+        resizeModelSelect();
         await checkThinkSupport();
+    }
+
+    // --- Modell-Dropdown: Breite an gewähltes Modell anpassen ---
+    let modelMeasureCanvas = null;
+    function resizeModelSelect() {
+        const select = document.getElementById('model-select');
+        if (!select) return;
+        select.title = "Ollama-Modell: " + select.value;
+        const opt = select.options[select.selectedIndex];
+        const text = opt ? opt.textContent : '';
+        if (!modelMeasureCanvas) modelMeasureCanvas = document.createElement('canvas');
+        const ctx2d = modelMeasureCanvas.getContext('2d');
+        const cs = getComputedStyle(select);
+        ctx2d.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+        const textW = ctx2d.measureText(text).width;
+        const extra = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth) + 28;
+        const w = Math.max(110, Math.min(220, Math.ceil(textW + extra)));
+        select.style.width = w + 'px';
+        updateHeaderBreak();
+    }
+
+    // --- Header: Umbruch zwischen Gruppe 1 und 2 nur, wenn Gruppe 1 in eine Zeile passt ---
+    function updateHeaderBreak() {
+        const container = document.querySelector('.header-bar');
+        const brk = document.getElementById('header-break');
+        if (!container || !brk) return;
+        const items = [];
+        for (const el of container.children) {
+            if (el === brk) break;
+            if (el.offsetWidth > 0) items.push(el);
+        }
+        const gap = parseFloat(getComputedStyle(container).columnGap) || 0;
+        const needed = items.reduce((sum, el) => sum + el.offsetWidth, 0) + Math.max(0, items.length - 1) * gap;
+        brk.style.display = needed <= container.clientWidth ? 'block' : 'none';
     }
 
 
@@ -465,9 +502,13 @@
     window.onload = async () => {
         fetch("/auto/config").then(r => r.json()).then(d => {
             const el = document.getElementById("max-steps");
-            if (el && d.max_steps) el.value = Math.max(5, Math.min(100, d.max_steps));
+            const tg = document.getElementById("max-steps-toggle");
+            if (el && d.max_steps) el.value = Math.max(1, parseInt(d.max_steps, 10) || 100);
+            if (tg) tg.checked = d.max_steps_enabled !== false;
+            updateMaxStepsUI();
         }).catch(() => {});
         loadSoundSetting();
+        loadFreizeitSetting();
         toggleSys();
         // Erst warten bis Modell-Dropdown & Thinking-Status bereit sind (verhindert Race Condition bei Auto-Resume)
         await loadModels();
@@ -611,7 +652,6 @@
     function triggerAutoCheck() {
         clearAutoTimer();
         if (!autoMode) return;
-        Sound.autoOn();
         if (isGenerating || queuedMessages.length > 0) {
             scheduleAutoTimer();
             return;
@@ -619,7 +659,7 @@
         fetch("/auto/next", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({active: true})
+            body: JSON.stringify({active: true, freizeit: document.getElementById('freizeit-toggle').checked})
         })
         .then(r => r.json())
         .then(d => {
@@ -630,9 +670,14 @@
                 return;
             }
             if (d.status === "todo" && d.todo) {
+                Sound.autoOn();
                 runTask(true, d.prompt || d.todo, [], d.todo);
             } else if (d.status === "freizeit") {
+                Sound.autoOn();
                 runTask(true, d.prompt, [], null);
+            } else if (d.status === "idle") {
+                autoDelay = d.delay_ms || TODO_DELAY_MS;
+                scheduleAutoTimer();
             } else {
                 scheduleAutoTimer();
             }
@@ -680,28 +725,64 @@
     function getMaxSteps() {
         const el = document.getElementById("max-steps");
         let v = parseInt(el.value, 10);
-        if (isNaN(v)) v = 25;
-        v = Math.max(5, Math.min(100, v));
+        if (isNaN(v)) v = 100;
+        v = Math.max(1, v);
         el.value = v;
         return v;
     }
 
-    function stepMaxSteps(delta) {
-        const el = document.getElementById("max-steps");
-        let v = parseInt(el.value, 10);
-        if (isNaN(v)) v = 25;
-        v = Math.max(5, Math.min(100, v + delta));
-        el.value = v;
-        saveMaxSteps();
+    function isMaxStepsEnabled() {
+        const tg = document.getElementById("max-steps-toggle");
+        return tg ? tg.checked : true;
+    }
+
+    function updateMaxStepsUI() {
+        const enabled = isMaxStepsEnabled();
+        const el = document.getElementById("max-steps-stepper");
+        const inf = document.getElementById("max-steps-inf");
+        if (el) el.style.display = enabled ? "" : "none";
+        if (inf) inf.style.display = enabled ? "none" : "";
+        updateHeaderBreak();
     }
 
     function saveMaxSteps() {
         const v = getMaxSteps();
+        updateMaxStepsUI();
         fetch("/auto/config", {
             method: "POST",
             headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({active: autoMode, max_steps: v})
+            body: JSON.stringify({active: autoMode, max_steps: v, max_steps_enabled: isMaxStepsEnabled()})
         }).catch(e => console.error("Max-Steps Speichern fehlgeschlagen:", e));
+    }
+
+    function stepNumberInput(id, delta) {
+        const el = document.getElementById(id);
+        if (!el || isNaN(delta)) return;
+        const stepDec = (String(Math.abs(delta)).split('.')[1] || '').length;
+        let v = parseFloat(el.value);
+        if (isNaN(v)) v = parseFloat(el.min) || 0;
+        v = parseFloat((v + delta).toFixed(stepDec));
+        if (el.min !== '') v = Math.max(parseFloat(el.min), v);
+        if (el.max !== '') v = Math.min(parseFloat(el.max), v);
+        el.value = stepDec > 0 ? v.toFixed(stepDec) : String(v);
+        if (id === 'max-steps') saveMaxSteps();
+    }
+
+    function saveFreizeitSetting() {
+        const enabled = document.getElementById('freizeit-toggle').checked;
+        localStorage.setItem('freizeit_enabled', enabled ? '1' : '0');
+    }
+
+    function loadFreizeitSetting() {
+        const saved = localStorage.getItem('freizeit_enabled');
+        document.getElementById('freizeit-toggle').checked = (saved === null) ? true : (saved === '1');
+    }
+
+    let currentStep = null;
+    let currentMaxSteps = null;
+    function stepLabel() {
+        if (currentStep == null || currentStep < 2) return '';
+        return `Step ${currentStep}/${currentMaxSteps != null ? currentMaxSteps : '∞'}`;
     }
 
     function saveSoundSetting() {
@@ -1075,6 +1156,7 @@
     }
 
     async function clearHistory() {
+        Sound.clear();
         await fetch('/clear', { method: 'POST' });
         feed.innerHTML = '';
         appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">Der Chat-Verlauf wurde geleert. ${AVATAR_NAME} fängt frisch an.</div></div>`);
@@ -1232,6 +1314,8 @@
                     }
 
                     if (data.type === 'start_msg') {
+                        currentStep = data.step != null ? data.step : null;
+                        currentMaxSteps = data.max_steps != null ? data.max_steps : null;
                         aiBuffer = '';
                         aiThinking = '';
                         aiThinkingDone = false;
@@ -1264,6 +1348,7 @@
                         const msgTime = getCurrentTimeHHMM();
                         currentMsgNode.innerHTML = `<div class="msg-head"><b>${escapeHtml(AVATAR_NAME)}</b><span class="msg-time">${msgTime}</span></div><div class="content"><span class="pulse">...</span></div><div class="msg-stats"></div>`;
                         currentStatsNode = currentMsgNode.querySelector('.msg-stats');
+                        if (currentStatsNode) currentStatsNode.textContent = stepLabel();
                         currentWrapperNode.appendChild(currentAvatarImg);
                         currentWrapperNode.appendChild(currentMsgNode);
                         feed.appendChild(currentWrapperNode);
@@ -1281,6 +1366,10 @@
                         updateCurrentNode();
 
                     } else if (data.type === 'stats') {
+                        if (data.step != null) {
+                            currentStep = data.step;
+                            currentMaxSteps = data.max_steps != null ? data.max_steps : null;
+                        }
                         if (currentStatsNode && data.tps != null) {
                             const tpsStr = Number(data.tps).toFixed(1).replace('.', ',');
                             if (data.final) {
@@ -1292,9 +1381,10 @@
                                     const limitStr = data.context_limit ? ` / ${formatCtxLimit(data.context_limit)}` : '';
                                     parts.push(`Kontext: ${formatTokenCount(usedTotal)}${limitStr}`);
                                 }
+                                if (stepLabel()) parts.push(stepLabel());
                                 currentStatsNode.textContent = parts.join(' · ');
                             } else {
-                                currentStatsNode.textContent = `~${tpsStr} tok/s`;
+                                currentStatsNode.textContent = stepLabel() ? `~${tpsStr} tok/s · ${stepLabel()}` : `~${tpsStr} tok/s`;
                             }
                         }
 
@@ -1421,7 +1511,11 @@
             const el = document.getElementById(id);
             if (el) el.addEventListener(event, fn);
         };
-        bind('model-select', 'change', () => checkThinkSupport());
+        bind('model-select', 'change', () => { resizeModelSelect(); checkThinkSupport(); });
+        const headerBar = document.querySelector('.header-bar');
+        if (headerBar && window.ResizeObserver) new ResizeObserver(() => updateHeaderBreak()).observe(headerBar);
+        window.addEventListener('resize', updateHeaderBreak);
+        updateHeaderBreak();
         bind('think-toggle', 'change', () => toggleThink(true));
         feed.addEventListener('click', (e) => {
             const box = e.target.closest('.thought-box');
@@ -1440,15 +1534,13 @@
         bind('send-btn', 'click', () => handleButtonClick());
         bind('auto-btn', 'click', () => toggleAutoMode());
         bind('max-steps', 'change', () => saveMaxSteps());
+        document.querySelectorAll('.stepper-btn').forEach(btn => {
+            btn.addEventListener('click', () => stepNumberInput(btn.dataset.target, parseFloat(btn.dataset.step)));
+        });
+        bind('max-steps-toggle', 'change', () => saveMaxSteps());
+        bind('freizeit-toggle', 'change', () => saveFreizeitSetting());
         bind('close-webcam-btn', 'click', () => closeWebcam());
         bind('btn-capture', 'click', () => takePicture());
-        // Max-Steps Pfeile
-        document.querySelectorAll('.max-steps-arrow').forEach(btn => {
-            btn.addEventListener('click', function() {
-                const t = this.getAttribute('title') || '';
-                stepMaxSteps(t.includes('Erhöhen') ? 1 : -1);
-            });
-        });
     });
 
 // Hover-Blip für alle Buttons

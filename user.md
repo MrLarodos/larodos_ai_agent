@@ -1,1 +1,1 @@
-<!-- Fakten über dich als Nutzer:innen. Deine KI speichert hier, was sie über dich lernt. -->
+<!-- Wichtige Fakten über Deinen Nutzer. Du als KI speicherst hier, was Du über den Nutzer lernst. -->

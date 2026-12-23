@@ -7,42 +7,61 @@
 </head>
 <body>
     <div class="header-bar">
-        <h1></h1>
-        <div class="header-right">
-            <select id="model-select" title="Ollama-Modell auswählen"></select>
-            <select id="ctx-select" title="Kontextfenster (num_ctx): Maximale Textmenge (Verlauf, Systemprompt, Dateien), die das Modell gleichzeitig im Gedächtnis hält.">
-                <option value="4096">4K</option>
-                <option value="8192">8K</option>
-                <option value="16384">16K</option>
-                <option value="32768" selected>32K</option>
-                <option value="65536">65K</option>
-            </select>
-            <label class="setting-label" title="Temperatur (0.0–2.0): Steuert die Kreativität der Antworten. Niedrig (0.1–0.3) = sachlich, präzise und konsistent; Hoch (0.7–1.2) = kreativer, aber unberechenbarer.">
-                Temp: <input type="number" id="temp-input" value="" step="0.1" min="0" max="2" style="width: 60px;">
-            </label>
-            <label class="setting-label" title="Timeout in Sekunden: Maximale Laufzeit für einzelne Shell-Befehle (CMD) und Websuchen, bevor sie automatisch abgebrochen werden.">
-                Timeout (s): <input type="number" id="timeout-input" value="" step="10" min="10" max="1200" style="width: 65px;">
-            </label>
-
-            <label class="toggle-container" id="think-toggle-container" title="Denkmodus (Reasoning): Aktiviert/deaktiviert natives Thinking beim Modell und blendet den Gedankengang ein oder aus. Nur bei Modellen mit Thinking-Unterstützung aktiv.">
-                <input type="checkbox" id="think-toggle"> Denken
-            </label>
-
-
-            <label class="toggle-container" title="Kommandozeilen-Zugriff (run_command): Erlaubt dem Agenten, Linux-Befehle auf dem Server auszuführen.">
-                <input type="checkbox" id="cmd-toggle"> CMD
-            </label>
-            <label class="toggle-container" title="Websuche (search_internet): Erlaubt dem Agenten, aktuelle Informationen im Internet zu suchen.">
-                <input type="checkbox" id="web-toggle"> Internet
-            </label>
-            <label class="toggle-container" title="Sound-Effekte für Aktionen und Ereignisse ein-/ausschalten">
-                <input type="checkbox" id="sound-toggle" checked> Sounds
-            </label>
-            <label class="toggle-container" title="System- und Tool-Statusmeldungen im Chat anzeigen oder ausblenden">
-                <input type="checkbox" id="sys-toggle" checked> System
-            </label>
-            <button class="btn-clear" id="btn-clear" title="Chat-Verlauf komplett leeren">🗑️</button>
+        <select id="model-select" title="Ollama-Modell auswählen"></select>
+        <select id="ctx-select" title="Kontextfenster (num_ctx): Maximale Textmenge (Verlauf, Systemprompt, Dateien), die das Modell gleichzeitig im Gedächtnis hält.">
+            <option value="4096">4K</option>
+            <option value="8192">8K</option>
+            <option value="16384">16K</option>
+            <option value="32768" selected>32K</option>
+            <option value="65536">65K</option>
+        </select>
+        <div class="toggle-container setting-box" title="Temperatur (0.0–2.0): Steuert die Kreativität der Antworten. Niedrig (0.1–0.3) = sachlich, präzise und konsistent; Hoch (0.7–1.2) = kreativer, aber unberechenbarer.">
+            <span>Temp:</span>
+            <div class="stepper">
+                <button type="button" class="stepper-btn" data-target="temp-input" data-step="-0.1" aria-label="Temperatur verringern">−</button>
+                <input type="number" id="temp-input" value="" step="0.1" min="0" max="2">
+                <button type="button" class="stepper-btn" data-target="temp-input" data-step="0.1" aria-label="Temperatur erhöhen">+</button>
+            </div>
         </div>
+        <div class="toggle-container setting-box" title="Timeout in Sekunden: Maximale Laufzeit für einzelne Shell-Befehle (CMD) und Websuchen, bevor sie automatisch abgebrochen werden.">
+            <span>Timeout (s):</span>
+            <div class="stepper">
+                <button type="button" class="stepper-btn" data-target="timeout-input" data-step="-10" aria-label="Timeout verringern">−</button>
+                <input type="number" id="timeout-input" value="" step="10" min="10" max="1200">
+                <button type="button" class="stepper-btn" data-target="timeout-input" data-step="10" aria-label="Timeout erhöhen">+</button>
+            </div>
+        </div>
+        <div class="toggle-container setting-box max-steps-toggle" title="Maximale Anzahl autonomer Tool-Schritte vor automatischem Abbruch">
+            <label class="max-steps-label">
+                <input type="checkbox" id="max-steps-toggle" checked> Max Steps
+            </label>
+            <div class="stepper" id="max-steps-stepper">
+                <button type="button" class="stepper-btn" data-target="max-steps" data-step="-1" aria-label="Max Steps verringern">−</button>
+                <input type="number" id="max-steps" min="1" value="100">
+                <button type="button" class="stepper-btn" data-target="max-steps" data-step="1" aria-label="Max Steps erhöhen">+</button>
+            </div>
+            <span id="max-steps-inf" style="display: none;">∞</span>
+        </div>
+        <div class="header-break" id="header-break" aria-hidden="true"></div>
+        <label class="toggle-container" id="think-toggle-container" title="Denkmodus (Reasoning): Aktiviert/deaktiviert natives Thinking beim Modell und blendet den Gedankengang ein oder aus. Nur bei Modellen mit Thinking-Unterstützung aktiv.">
+            <input type="checkbox" id="think-toggle"> Denken
+        </label>
+        <label class="toggle-container" title="Kommandozeilen-Zugriff (run_command): Erlaubt dem Agenten, Linux-Befehle auf dem Server auszuführen.">
+            <input type="checkbox" id="cmd-toggle"> CMD
+        </label>
+        <label class="toggle-container" title="Websuche (search_internet): Erlaubt dem Agenten, aktuelle Informationen im Internet zu suchen.">
+            <input type="checkbox" id="web-toggle"> Internet
+        </label>
+        <label class="toggle-container" title="Freizeitmodus: Wenn aktiviert, startet der Autobot bei 0 offenen Todos nach 5 Minuten eine Freizeit-Runde. Wenn deaktiviert, wartet er still und prüft alle 30 Sekunden auf neue Todos.">
+            <input type="checkbox" id="freizeit-toggle" checked> Freizeit
+        </label>
+        <label class="toggle-container" title="Sound-Effekte für Aktionen und Ereignisse ein-/ausschalten">
+            <input type="checkbox" id="sound-toggle" checked> Sounds
+        </label>
+        <label class="toggle-container" title="System- und Tool-Statusmeldungen im Chat anzeigen oder ausblenden">
+            <input type="checkbox" id="sys-toggle" checked> System
+        </label>
+        <button class="btn-clear" id="btn-clear" title="Chat-Verlauf komplett leeren">🗑️</button>
     </div>
 
     <div class="chat-wrap">
@@ -67,16 +86,6 @@
             <div class="auto-wrap">
                 <button class="btn-auto" id="auto-btn" title="Auto-Modus: Startet sofort mit dem ersten offenen Todo; nach Abschluss {{ todo_delay_s }}s Pause bis zum nächsten Todo">🤖</button>
                 <span id="auto-countdown" class="auto-countdown"></span>
-            </div>
-            <div class="max-steps-wrap" title="Max. Tool-Schritte pro Durchlauf (5–100)">
-                <button class="max-steps-arrow" title="Erhöhen" aria-label="Max-Schritte erhöhen">
-                    <svg viewBox="0 0 10 7"><path d="M5 0L10 7H0Z" fill="currentColor"/></svg>
-                </button>
-                <input type="number" id="max-steps" class="max-steps-input" min="5" max="100" value="25">
-                <button class="max-steps-arrow" title="Verringern" aria-label="Max-Schritte verringern">
-                    <svg viewBox="0 0 10 7"><path d="M0 0H10L5 7Z" fill="currentColor"/></svg>
-                </button>
-                <label for="max-steps">Max</label>
             </div>
         </div>
     </div>

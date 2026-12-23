@@ -81,7 +81,7 @@ def load_config():
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
-        return {"max_steps": 25}
+        return {"max_steps": 100, "max_steps_enabled": True}
 
 
 def save_config(cfg):
@@ -485,12 +485,22 @@ def auto_config():
                 log_auto("Auto-Modus aktiviert (per Frontend-Toggle)." if auto_active else "Auto-Modus deaktiviert (per Frontend-Toggle).")
         if "max_steps" in data:
             try:
-                cfg["max_steps"] = max(5, min(100, int(data["max_steps"])))
+                cfg["max_steps"] = max(1, int(data["max_steps"]))
+                save_config(cfg)
+            except Exception:
+                pass
+        if "max_steps_enabled" in data:
+            try:
+                cfg["max_steps_enabled"] = bool(data["max_steps_enabled"])
                 save_config(cfg)
             except Exception:
                 pass
         archive_done_todos()
-    return jsonify({"max_steps": cfg.get("max_steps", 25), "active": auto_active})
+    return jsonify({
+        "max_steps": max(1, int(cfg.get("max_steps", 100))),
+        "max_steps_enabled": bool(cfg.get("max_steps_enabled", True)),
+        "active": auto_active,
+    })
 
 
 @app.route("/auto/next", methods=["POST"])
@@ -500,8 +510,11 @@ def auto_next():
     last_activity = datetime.datetime.now()
     archive_done_todos()
     todo_content = read_file("todos.md")
+    freizeit = bool((request.json or {}).get("freizeit", True))
     m = re.search(r"-\s*\[\s*\]\s*(.+)", todo_content)
     if not m:
+        if not freizeit:
+            return jsonify({"status": "idle", "delay_ms": TODO_DELAY_MS})
         return jsonify({
             "status": "freizeit",
             "delay_ms": FREIZEIT_DELAY_MS,
@@ -702,7 +715,12 @@ def run():
 
     def generate():
         global chat_history, history_summary, last_prompt_tokens, last_history_len
-        max_steps = load_config().get("max_steps", 25)
+        cfg = load_config()
+        max_steps_enabled = bool(cfg.get("max_steps_enabled", True))
+        try:
+            max_steps = max(1, int(cfg.get("max_steps", 100)))
+        except Exception:
+            max_steps = 100
         step = 0
         recent_tool_sigs = []
         loop_aborted = False
@@ -713,7 +731,7 @@ def run():
         step_thinking_tokens = 0
 
         try:
-            while step < max_steps:
+            while (not max_steps_enabled) or step < max_steps:
                 step += 1
 
                 # --- Dynamische Kontext-Prüfung & Komprimierung ---
@@ -825,7 +843,7 @@ def run():
                         yield json.dumps({"type": "system", "html": f'<div class="msg-wrapper system-wrapper"><div class="msg system">{err_msg}</div></div>'}) + "\n"
                         break
                     elif ev_type == "started":
-                        yield json.dumps({"type": "start_msg"}) + "\n"
+                        yield json.dumps({"type": "start_msg", "step": step, "max_steps": max_steps if max_steps_enabled else None}) + "\n"
                     elif ev_type == "thinking":
                         yield json.dumps({"type": "thinking", "text": event["text"]}) + "\n"
                     elif ev_type == "token":
@@ -835,6 +853,8 @@ def run():
                             "type": "stats",
                             "tps": event.get("tps"),
                             "tokens": event.get("tokens"),
+                            "step": step,
+                            "max_steps": max_steps if max_steps_enabled else None,
                             "final": False,
                         }) + "\n"
                     elif ev_type == "done":
@@ -852,6 +872,8 @@ def run():
                                 "duration_s": stats.get("duration_s"),
                                 "prompt_tokens": turn_prompt_tokens,
                                 "context_limit": selected_ctx,
+                                "step": step,
+                                "max_steps": max_steps if max_steps_enabled else None,
                                 "final": True,
                             }) + "\n"
 
@@ -1024,8 +1046,9 @@ def run():
                     final_status = " · ".join(dict.fromkeys(done_labels)) if done_labels else "⚙️ Aktion ausgeführt"
                     yield json.dumps({"type": "msg_status", "text": final_status, "active": False}) + "\n"
 
-            if step >= max_steps and not loop_aborted:
+            if max_steps_enabled and step >= max_steps and not loop_aborted:
                 yield json.dumps({"type": "system", "html": f'<div class="msg-wrapper system-wrapper"><div class="msg system">⚠️ Limit von {max_steps} Schritten erreicht. Vorgang zum Schutz pausiert. Bitte gib mir Anweisungen, wie es weitergehen soll.</div></div>'}) + "\n"
+                chat_history.append({"role": "user", "content": f"Systemhinweis: Das Limit von {max_steps} autonomen Schritten wurde erreicht und der Vorgang wurde pausiert. Sammle dich kurz, prüfe ob du noch auf dem richtigen Weg bist, und mach – falls ja – beim nächsten Anstoß sauber weiter."})
         finally:
             # Für den nächsten Auftrag die im aktuellen Lauf entfernten Thinking-Tokens aus dem Schätzwert abziehen
             if last_prompt_tokens > 0 and step_thinking_tokens > 0:

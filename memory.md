@@ -1,1 +1,1 @@
-<!-- Chronik deiner KI: Ereignisse, Meilensteine und Erinnerungen mit Zeitstempel. -->
+<!-- Deine Dauerhafte KI-Chronik: Ereignisse, Meilensteine und Erinnerungen mit Zeitstempel. -->
