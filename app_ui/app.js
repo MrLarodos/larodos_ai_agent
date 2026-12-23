@@ -10,6 +10,9 @@
     const DEFAULT_TIMEOUT = {{ default_timeout }};
     
     const DEFAULT_MODEL = DEFAULT_MODEL_JSON;
+    // Aktive Konfiguration (config.json); Template-Wert nur als Fallback, wird in window.onload vom Backend geladen
+    let uiConfig = {{ ui_config | tojson }};
+    let savedContext = uiConfig.context;
     
     // Initialisiere HTML-Elemente mit Template-Werten
     document.addEventListener('DOMContentLoaded', function() {
@@ -380,7 +383,7 @@
                     let opt = document.createElement('option');
                     opt.value = m.name;
                     opt.textContent = m.name;
-                    if (m.name === DEFAULT_MODEL) opt.selected = true;
+                    if (m.name === uiConfig.model) opt.selected = true;
                     select.appendChild(opt);
                 });
             }
@@ -464,7 +467,7 @@
                 options = steps.filter(s => s <= 262144);
             }
 
-            const previous = parseInt(ctxSelect.value, 10);
+            const previous = parseInt(savedContext, 10);
             ctxSelect.innerHTML = '';
             for (const val of options) {
                 const opt = document.createElement('option');
@@ -499,17 +502,52 @@
         toggleThink(false);
     }
 
-    window.onload = async () => {
-        fetch("/auto/config").then(r => r.json()).then(d => {
-            const el = document.getElementById("max-steps");
-            const tg = document.getElementById("max-steps-toggle");
-            if (el && d.max_steps) el.value = Math.max(1, parseInt(d.max_steps, 10) || 100);
-            if (tg) tg.checked = d.max_steps_enabled !== false;
-            updateMaxStepsUI();
-        }).catch(() => {});
-        loadSoundSetting();
-        loadFreizeitSetting();
+    // --- Zentrale UI-Konfiguration (config.json) ---
+    function saveUiConfig(partial) {
+        Object.assign(uiConfig, partial);
+        fetch("/ui_config", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(partial)
+        }).catch(e => console.error("Config speichern fehlgeschlagen:", e));
+    }
+
+    function saveNumberSetting(id) {
+        const v = parseFloat(document.getElementById(id).value);
+        if (isNaN(v)) return;
+        if (id === 'temp-input') saveUiConfig({temperature: v});
+        else if (id === 'timeout-input') saveUiConfig({timeout: Math.round(v)});
+    }
+
+    function saveToggleSetting(id, key) {
+        saveUiConfig({[key]: document.getElementById(id).checked});
+    }
+
+    function applyUiConfig(cfg) {
+        const setVal = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.value = v; };
+        const setChk = (id, v) => { const el = document.getElementById(id); if (el && v != null) el.checked = !!v; };
+        setVal('temp-input', cfg.temperature);
+        setVal('timeout-input', cfg.timeout);
+        setVal('max-steps', cfg.max_steps);
+        setChk('max-steps-toggle', cfg.max_steps_enabled);
+        setChk('cmd-toggle', cfg.cmd_enabled);
+        setChk('web-toggle', cfg.web_enabled);
+        setChk('freizeit-toggle', cfg.freizeit_enabled);
+        setChk('sound-toggle', cfg.sounds_enabled);
+        setChk('sys-toggle', cfg.sys_enabled);
+        userWantsThinking = cfg.think_enabled !== false;
+        savedContext = cfg.context;
+        Sound.setEnabled(document.getElementById('sound-toggle').checked);
+        updateMaxStepsUI();
         toggleSys();
+    }
+
+    window.onload = async () => {
+        try {
+            const res = await fetch("/ui_config");
+            if (res.ok) uiConfig = {...uiConfig, ...(await res.json())};
+        } catch (e) {}
+        applyUiConfig(uiConfig);
         // Erst warten bis Modell-Dropdown & Thinking-Status bereit sind (verhindert Race Condition bei Auto-Resume)
         await loadModels();
         checkAutoResume();
@@ -556,6 +594,7 @@
         if (fromUser && currentModelSupportsThinking) {
             userWantsThinking = checked;
         }
+        if (fromUser === true) saveUiConfig({think_enabled: checked});
         chat.classList.toggle('hide-think', !checked);
         autoScroll();
     }
@@ -766,16 +805,7 @@
         if (el.max !== '') v = Math.min(parseFloat(el.max), v);
         el.value = stepDec > 0 ? v.toFixed(stepDec) : String(v);
         if (id === 'max-steps') saveMaxSteps();
-    }
-
-    function saveFreizeitSetting() {
-        const enabled = document.getElementById('freizeit-toggle').checked;
-        localStorage.setItem('freizeit_enabled', enabled ? '1' : '0');
-    }
-
-    function loadFreizeitSetting() {
-        const saved = localStorage.getItem('freizeit_enabled');
-        document.getElementById('freizeit-toggle').checked = (saved === null) ? true : (saved === '1');
+        else saveNumberSetting(id);
     }
 
     let currentStep = null;
@@ -788,16 +818,7 @@
     function saveSoundSetting() {
         const enabled = document.getElementById('sound-toggle').checked;
         Sound.setEnabled(enabled);
-        localStorage.setItem('sounds_enabled', enabled ? '1' : '0');
-    }
-
-    function loadSoundSetting() {
-        const saved = localStorage.getItem('sounds_enabled');
-        if (saved !== null) {
-            const enabled = (saved === '1');
-            document.getElementById('sound-toggle').checked = enabled;
-            Sound.setEnabled(enabled);
-        }
+        saveUiConfig({sounds_enabled: enabled});
     }
 
     function renderQueueBadges() {
@@ -1511,7 +1532,19 @@
             const el = document.getElementById(id);
             if (el) el.addEventListener(event, fn);
         };
-        bind('model-select', 'change', () => { resizeModelSelect(); checkThinkSupport(); });
+        bind('model-select', 'change', async () => {
+            resizeModelSelect();
+            saveUiConfig({model: document.getElementById('model-select').value});
+            await checkThinkSupport();
+        });
+        bind('ctx-select', 'change', () => {
+            const v = parseInt(document.getElementById('ctx-select').value, 10);
+            if (!Number.isNaN(v)) { savedContext = v; saveUiConfig({context: v}); }
+        });
+        bind('temp-input', 'change', () => saveNumberSetting('temp-input'));
+        bind('timeout-input', 'change', () => saveNumberSetting('timeout-input'));
+        bind('cmd-toggle', 'change', () => saveToggleSetting('cmd-toggle', 'cmd_enabled'));
+        bind('web-toggle', 'change', () => saveToggleSetting('web-toggle', 'web_enabled'));
         const headerBar = document.querySelector('.header-bar');
         if (headerBar && window.ResizeObserver) new ResizeObserver(() => updateHeaderBreak()).observe(headerBar);
         window.addEventListener('resize', updateHeaderBreak);
@@ -1525,7 +1558,7 @@
             }
         });
         bind('sound-toggle', 'change', () => saveSoundSetting());
-        bind('sys-toggle', 'change', () => toggleSys());
+        bind('sys-toggle', 'change', () => { toggleSys(); saveToggleSetting('sys-toggle', 'sys_enabled'); });
         bind('btn-clear', 'click', () => clearHistory());
         bind('btn-cam', 'click', () => openWebcam());
         bind('task', 'input', () => { replaceSmileys(); autoGrowTask(); });
@@ -1538,7 +1571,7 @@
             btn.addEventListener('click', () => stepNumberInput(btn.dataset.target, parseFloat(btn.dataset.step)));
         });
         bind('max-steps-toggle', 'change', () => saveMaxSteps());
-        bind('freizeit-toggle', 'change', () => saveFreizeitSetting());
+        bind('freizeit-toggle', 'change', () => saveToggleSetting('freizeit-toggle', 'freizeit_enabled'));
         bind('close-webcam-btn', 'click', () => closeWebcam());
         bind('btn-capture', 'click', () => takePicture());
     });

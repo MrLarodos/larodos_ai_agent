@@ -76,12 +76,32 @@ def load_tool_modules():
     return modules
 
 
+DEFAULT_CONFIG = {
+    "model": "qwen4:latest",
+    "context": 32768,
+    "temperature": 0.3,
+    "timeout": 600,
+    "max_steps": 50,
+    "max_steps_enabled": True,
+    "think_enabled": True,
+    "cmd_enabled": False,
+    "web_enabled": False,
+    "freizeit_enabled": True,
+    "sounds_enabled": True,
+    "sys_enabled": True,
+}
+
+
 def load_config():
+    """Lädt config.json und ergänzt fehlende Keys mit DEFAULT_CONFIG."""
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+            loaded = json.load(f)
+        if not isinstance(loaded, dict):
+            loaded = {}
     except Exception:
-        return {"max_steps": 100, "max_steps_enabled": True}
+        loaded = {}
+    return {**DEFAULT_CONFIG, **loaded}
 
 
 def save_config(cfg):
@@ -410,6 +430,7 @@ def ui_template_context():
         "user_name": USER_NAME,
         "todo_delay_ms": TODO_DELAY_MS,
         "todo_delay_s": TODO_DELAY_MS // 1000,
+        "ui_config": load_config(),
         "default_model": ai_cfg["default_model"],
         "default_temperature": ai_cfg["default_temperature"],
         "default_top_p": ai_cfg["default_top_p"],
@@ -470,6 +491,48 @@ def stop_generation():
     global chat_history
     chat_history.append({"role": "user", "content": "Systemhinweis: Der User hat den Vorgang hart abgebrochen."})
     return jsonify({"status": "ok"})
+
+
+def _validate_ui_value(key, value):
+    """Validiert/normalisiert einen UI-Config-Wert. Wirft ValueError bei ungültigen Werten."""
+    default = DEFAULT_CONFIG[key]
+    if isinstance(default, bool):
+        if not isinstance(value, bool):
+            raise ValueError(key)
+        return value
+    if key == "model":
+        value = str(value).strip()
+        if not value:
+            raise ValueError(key)
+        return value
+    if isinstance(value, bool):
+        raise ValueError(key)
+    if key == "temperature":
+        return min(2.0, max(0.0, float(value)))
+    num = int(value)
+    if num < 1:
+        raise ValueError(key)
+    return num
+
+
+@app.route("/ui_config", methods=["GET", "POST"])
+def ui_config():
+    """Zentrale Header-Einstellungen aus config.json lesen bzw. partiell speichern."""
+    cfg = load_config()
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        changed = False
+        for key, value in data.items():
+            if key not in DEFAULT_CONFIG:
+                continue
+            try:
+                cfg[key] = _validate_ui_value(key, value)
+                changed = True
+            except (ValueError, TypeError):
+                continue
+        if changed:
+            save_config(cfg)
+    return jsonify({k: cfg[k] for k in DEFAULT_CONFIG})
 
 
 @app.route("/auto/config", methods=["GET", "POST"])
