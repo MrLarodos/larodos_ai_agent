@@ -126,13 +126,13 @@ body { font-family: 'Segoe UI', Tahoma, sans-serif; background: linear-gradient(
 
         .img-preview-container { display: block; position: relative; margin: 10px; width: fit-content; }
         .mini-thumb { max-height: 164px; max-width: 100%; height: auto; width: auto; display: block; border-radius: 4px; border: 1px solid #555; cursor: zoom-in; background: #2c2f33; }
-        .large-preview { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 60vw; height: 60vh; object-fit: contain; z-index: 9999; pointer-events: none; filter: drop-shadow(0 10px 25px rgba(0,0,0,0.8)); }
+        .large-preview { display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); max-width: 80vw; max-height: 80vh; width: auto; height: auto; object-fit: contain; z-index: 9999; pointer-events: none; border-radius: 10px; border: 4px solid #1d1d1d; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.8); }
         .mini-thumb:hover + .large-preview { display: block; }
 
         /* Webcam Modal Styles */
         #webcam-modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); z-index: 10000; align-items: center; justify-content: center; }
-        .webcam-container { background: #2c2f33; padding: 20px; border-radius: 12px; border: 1px solid #7289da; display: flex; flex-direction: column; align-items: center; gap: 15px; position: relative; max-width: 90%; }
-        #webcam-video { margin-top: 35px; width: 100%; max-width: 800px; border-radius: 8px; background: #000; transform: scaleX(-1); }
+        .webcam-container { background: #2c2f33; padding: 20px; border-radius: 12px; border: 2px solid #4b4b4b; display: flex; flex-direction: column; align-items: center; gap: 15px; position: relative; max-width: 90%; }
+        #webcam-video { margin-top: 35px; width: 100%; max-width: 800px; border-radius: 8px; border: 4px solid #222222; background: #000; transform: scaleX(-1); }
         .btn-capture { padding: 12px 25px; border-radius: 8px; border: 2px solid #4a5ca3; background-color: #7289da; color: white; font-size: 16px; cursor: pointer; transition: background 0.2s; display: flex; align-items: center; gap: 10px; }
         .btn-capture:hover { background-color: #5b6eae; border-color: #3c4b87; }
         .close-modal { position: absolute; top: 10px; right: 15px; cursor: pointer; color: #b9bbbe; font-size: 28px; font-weight: bold; line-height: 1; }
