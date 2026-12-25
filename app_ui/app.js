@@ -1121,6 +1121,29 @@
         return out.join('\n');
     }
 
+    function renderMarkdownBlocks(text) {
+        const lines = text.split('\n');
+        let out = [];
+        let quoteLines = [];
+        const flushQuote = () => {
+            if (quoteLines.length) {
+                out.push('<blockquote class="md-quote">' + quoteLines.join('\n') + '</blockquote>');
+                quoteLines = [];
+            }
+        };
+        for (const line of lines) {
+            const q = line.match(/^\s*&gt;\s?(.*)$/);
+            if (q) {
+                quoteLines.push(q[1]);
+            } else {
+                flushQuote();
+                out.push(/^\s*---+\s*$/.test(line) ? '<hr class="md-hr">' : line);
+            }
+        }
+        flushQuote();
+        return out.join('\n');
+    }
+
     function renderFormattedMessage(rawContent, rawThinking, thinkingDone) {
         let htmlPrefix = '';
         if (rawThinking) {
@@ -1184,6 +1207,7 @@
         safeText = safeText.replace(/\*([^*\n]+?)\*/g, '<i>$1</i>');
         safeText = renderMarkdownLists(safeText);
         safeText = renderMarkdownTables(safeText);
+        safeText = renderMarkdownBlocks(safeText);
 
         for (const p of placeholders) {
             safeText = safeText.split(p.token).join(p.html);
