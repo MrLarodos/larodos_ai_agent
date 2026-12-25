@@ -1111,7 +1111,8 @@
             const m = line.match(/^\s*-\s+(.*)$/);
             if (m) {
                 if (!inList) { out.push('<ul>'); inList = true; }
-                out.push('<li>' + m[1] + '</li>');
+                const isEmoji = /^\p{Extended_Pictographic}/u.test(m[1]);
+                out.push(isEmoji ? '<li class="emoji-li">' + m[1] + '</li>' : '<li>' + m[1] + '</li>');
             } else {
                 if (inList) { out.push('</ul>'); inList = false; }
                 out.push(line);
@@ -1195,6 +1196,9 @@
                 safeText = safeText.split(ascii).join(emoji);
             }
         }
+
+        // Punkt vor " Emoji" entfernen (Auslassungspunkte "..." bleiben erhalten)
+        safeText = safeText.replace(/(?<!\.)\. (?=\p{Extended_Pictographic})/gu, ' ');
 
         // 3. Erst jetzt escapen
         safeText = escapeHtml(safeText);
