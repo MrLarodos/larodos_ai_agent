@@ -198,7 +198,10 @@
     }
     updateTaskPlaceholder();
     function autoGrowTask() {
-        // Auf 0 setzen, damit scrollHeight die reine Inhaltshöhe (inkl. Padding) liefert
+        const currentH = taskInput.offsetHeight;
+        if (currentH <= TASK_MIN_H && taskInput.scrollHeight <= currentH) {
+            return;
+        }
         taskInput.style.height = '0px';
         const needed = taskInput.scrollHeight;
         const h = Math.max(TASK_MIN_H, Math.min(needed, TASK_MAX_H));
