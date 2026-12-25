@@ -422,11 +422,17 @@
         updateHeaderBreak();
     }
 
-    // --- Header: Umbruch zwischen Gruppe 1 und 2 nur, wenn Gruppe 1 in eine Zeile passt ---
+    // --- Header: Umbruch zwischen Gruppe 1 und 2 + Mülltonne bei Bedarf ans Ende von Zeile 1 ---
     function updateHeaderBreak() {
         const container = document.querySelector('.header-bar');
         const brk = document.getElementById('header-break');
+        const clearBtn = document.getElementById('btn-clear');
         if (!container || !brk) return;
+
+        if (clearBtn && container.lastElementChild !== clearBtn) {
+            container.appendChild(clearBtn);
+        }
+
         const items = [];
         for (const el of container.children) {
             if (el === brk) break;
@@ -435,8 +441,20 @@
         const gap = parseFloat(getComputedStyle(container).columnGap) || 0;
         const needed = items.reduce((sum, el) => sum + el.offsetWidth, 0) + Math.max(0, items.length - 1) * gap;
         brk.style.display = needed <= container.clientWidth ? 'block' : 'none';
-    }
 
+        if (clearBtn && clearBtn.offsetWidth > 0) {
+            const visible = Array.from(container.children).filter(el => el !== brk && el.offsetWidth > 0);
+            const firstTop = visible[0] ? visible[0].offsetTop : 0;
+            const prev = visible[visible.length - 2];
+            if (prev && clearBtn.offsetTop - prev.offsetTop > 10) {
+                const row1 = visible.filter(el => Math.abs(el.offsetTop - firstTop) < 10);
+                const row1Width = row1.reduce((sum, el) => sum + el.offsetWidth, 0) + Math.max(0, row1.length - 1) * gap;
+                if (row1Width + gap + clearBtn.offsetWidth <= container.clientWidth) {
+                    row1[row1.length - 1].after(clearBtn);
+                }
+            }
+        }
+    }
 
     async function checkThinkSupport() {
         const modelName = document.getElementById('model-select').value;
