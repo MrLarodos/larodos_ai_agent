@@ -57,15 +57,24 @@ body { font-family: 'Segoe UI', Tahoma, sans-serif; background: linear-gradient(
         .audio-ctrl { position: absolute; bottom: 8px; right: 12px; cursor: pointer; font-size: 16px; user-select: none; display: none; }
         .msg-stats { margin-top: 8px; padding-right: 26px; font-size: 11px; color: rgba(255, 255, 255, 0.38); font-family: monospace; user-select: none; }
         .msg-stats:empty { display: none; }
-        .thought-box { background-color: #1a1c1e; border-left: 3px solid #7289da; margin: 5px 0 10px 0; border-radius: 4px; font-family: monospace; font-size: 13px; height: 26px; overflow: hidden; cursor: pointer; transition: height 0.25s ease; }
+        .thought-box { background-color: #1a1c1e; border: 1px solid rgba(114,133,218,0.45); border-left: 3px solid #7289da; box-sizing: content-box; margin: 5px 0 10px 0; border-radius: 4px; font-family: monospace; font-size: 13px; height: 26px; overflow: hidden; cursor: pointer; transition: height 0.25s ease, border-color 0.3s ease; }
         .thought-box.open { height: auto; max-height: 320px; overflow-y: auto; }
         .thought-head { position: sticky; top: 0; z-index: 2; height: 26px; line-height: 26px; padding: 0; font-weight: bold; color: #aab0ff; white-space: nowrap; box-sizing: border-box; display: flex; align-items: stretch; background: none; }
-        .thought-label { background: #1a1c1e; padding: 0 10px; flex: 0 0 auto; }
-        .thought-pole { flex: 1 1 auto; min-width: 0; background: repeating-linear-gradient(45deg, rgba(114,133,218,0.35) 0 10px, rgba(26,28,30,0.55) 10px 20px); background-size: 28.28px 28.28px; animation: barberpole 0.8s linear infinite; transition: opacity 0.4s ease; }
+        .thought-label { background: #1a1c1e; padding: 0 10px; flex: 0 0 auto; transition: color 0.3s ease; }
+        .thought-pole { position: relative; overflow: hidden; box-sizing: border-box; border-radius: 0 3px 3px 0; flex: 1 1 auto; min-width: 0; background: repeating-linear-gradient(45deg, rgba(114,133,218,0.35) 0 10px, rgba(26,28,30,0.55) 10px 20px); background-size: 28.28px 28.28px; animation: barberpole 0.8s linear infinite; transition: opacity 0.4s ease; }
+        .thought-pole::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit; background: linear-gradient(to bottom, rgba(255,255,255,0) 0%, rgba(255,255,255,0.16) 14%, rgba(255,255,255,0) 32%, rgba(0,0,0,0) 62%, rgba(0,0,0,0.18) 100%); }
         .thought-box.done .thought-pole { animation-play-state: paused; opacity: 0.55; }
         .thought-box.done.open .thought-pole { opacity: 0; }
         @keyframes barberpole { from { background-position: 0 0; } to { background-position: 28.28px 0; } }
-        .thought-body { padding: 4px 10px 8px 10px; color: #8b8f94; white-space: pre-wrap; filter: blur(1.2px); margin-top: -26px; text-indent: 95px; }
+        .thought-body { line-height: 26px; padding: 0 10px 0 95px; color: #8b8f94; white-space: nowrap; overflow-x: hidden; filter: blur(1.2px); margin-top: -26px; }
+        .thought-box.open .thought-head { background: #1a1c1e; border-bottom: 1px solid rgba(114, 133, 218, 0.22); }
+        .thought-box:hover { border-color: rgba(114, 133, 218, 0.75); border-left-color: #7289da; }
+        .thought-box.done { border-color: rgba(67, 181, 129, 0.45); border-left-color: #43b581; }
+        .thought-box.done:hover { border-color: rgba(67, 181, 129, 0.75); border-left-color: #43b581; }
+        .thought-box.done .thought-label { color: #8ce0b5; }
+        .thought-box.done .thought-pole { background: repeating-linear-gradient(45deg, rgba(67,181,129,0.35) 0 10px, rgba(26,28,30,0.55) 10px 20px); background-size: 28.28px 28.28px; }
+        .thought-box.done.open .thought-head { border-bottom-color: rgba(67, 181, 129, 0.22); }
+        .thought-box.open .thought-body { line-height: normal; padding: 4px 10px 8px 10px; margin-top: 0; text-indent: 0; white-space: pre-wrap; overflow-x: visible; }
         .thought-box.open .thought-body, .thought-box.done .thought-body { filter: none; }
         .tool-status-note { color: #b9bbbe; font-size: 13px; font-style: italic; display: inline-block; }
         .pulse { animation: pulse 1.5s infinite; color: #b9bbbe; font-weight: bold; }

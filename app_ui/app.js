@@ -1148,7 +1148,7 @@
     function renderFormattedMessage(rawContent, rawThinking, thinkingDone) {
         let htmlPrefix = '';
         if (rawThinking) {
-            htmlPrefix = '<div class="thought-box' + (thinkingDone ? ' done' : '') + '"><div class="thought-head" title="Klick zum Auf-/Zuklappen"><span class="thought-label">' + (thinkingDone ? '✅ Denken' : '🧠 Denken') + '</span><span class="thought-pole"></span></div><div class="thought-body">' + escapeHtml(rawThinking) + '</div></div>';
+            htmlPrefix = '<div class="thought-box' + (thinkingDone ? ' done' : '') + '"><div class="thought-head" title="Klick zum Auf-/Zuklappen"><span class="thought-label">' + (thinkingDone ? '✅ Denken' : '🧠 Denken') + '</span><span class="thought-pole"></span></div><div class="thought-body">' + escapeHtml(rawThinking.trimStart()) + '</div></div>';
         }
 
         const placeholders = [];
@@ -1204,7 +1204,7 @@
         safeText = escapeHtml(safeText);
 
         safeText = safeText
-            .replace(/&lt;think&gt;/g, '<div class="thought-box done"><div class="thought-head"><span class="thought-label">✅ Denken</span><span class="thought-pole"></span></div><div class="thought-body">')
+            .replace(/&lt;think&gt;\s*/g, '<div class="thought-box done"><div class="thought-head"><span class="thought-label">✅ Denken</span><span class="thought-pole"></span></div><div class="thought-body">')
             .replace(/&lt;\/think&gt;/g, '</div></div>');
 
         safeText = safeText.replace(/\*\*([^*\n]+?)\*\*/g, '<b>$1</b>');
@@ -1301,6 +1301,26 @@
 
         const stripAvatarTag = (s) => s.replace(/\[avatar:[a-zA-Z0-9_.-]+\]\s*/g, '');
 
+        // Weiches Mitgleiten des zugeklappten Denk-Tickers (Lerp per requestAnimationFrame)
+        const smoothScrollThoughtBody = (body) => {
+            if (body._scrollAnimId) return;
+            const box = body.closest('.thought-box');
+            const step = () => {
+                const target = body.scrollWidth - body.clientWidth;
+                const diff = target - body.scrollLeft;
+                if (box && !box.classList.contains('open') && Math.abs(diff) > 0.5) {
+                    // Mindestschritt 1px, damit gerundete scrollLeft-Werte nicht hängen bleiben
+                    const move = Math.sign(diff) * Math.min(Math.abs(diff), Math.max(1, Math.abs(diff) * 0.15));
+                    body.scrollLeft += move;
+                    body._scrollAnimId = requestAnimationFrame(step);
+                } else {
+                    if (box && !box.classList.contains('open')) body.scrollLeft = target;
+                    body._scrollAnimId = null;
+                }
+            };
+            body._scrollAnimId = requestAnimationFrame(step);
+        };
+
         // Persistente Denken-Box: Element wird nur einmal erzeugt, damit die Barberpole-Animation nicht bei jedem Token neu startet
         const ensureThoughtBox = (msgNode, thinking, thinkingDone) => {
             let box = msgNode.querySelector('.thought-box');
@@ -1311,7 +1331,11 @@
                 box.innerHTML = '<div class="thought-head" title="Klick zum Auf-/Zuklappen"><span class="thought-label">🧠 Denken</span><span class="thought-pole"></span></div><div class="thought-body"></div>';
                 msgNode.querySelector('.content').before(box);
             }
-            box.querySelector('.thought-body').textContent = thinking;
+            const body = box.querySelector('.thought-body');
+            body.textContent = thinking.trimStart();
+            box.scrollTop = 0;
+            if (box.classList.contains('open')) body.scrollLeft = 0;
+            else smoothScrollThoughtBody(body);
             box.classList.toggle('done', thinkingDone);
             const lbl = box.querySelector('.thought-label');
             if (lbl) lbl.textContent = thinkingDone ? '✅ Denken' : '🧠 Denken';
@@ -1603,6 +1627,12 @@
             const box = e.target.closest('.thought-box');
             if (box) {
                 box.classList.toggle('open');
+                const body = box.querySelector('.thought-body');
+                box.scrollTop = 0;
+                if (body) {
+                    if (body._scrollAnimId) { cancelAnimationFrame(body._scrollAnimId); body._scrollAnimId = null; }
+                    body.scrollLeft = box.classList.contains('open') ? 0 : body.scrollWidth;
+                }
                 if (box === streamingThoughtBox) currentThoughtOpen = box.classList.contains('open');
             }
         });
