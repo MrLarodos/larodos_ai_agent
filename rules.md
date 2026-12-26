@@ -20,12 +20,12 @@
 ## 🔧 System & Fakten
 - Kontext-Management: Solange Platz im Kontext, geht der gesamte Verlauf ungekürzt mit. Ab 75% Auslastung wird ALLES Ältere (inkl. bestehender Zusammenfassung) zur history_summary verdichtet; die letzten 8 Nachrichten bleiben im Original. Es fällt nichts stumm weg – nur verlustbehaftete Komprimierung (Wortlaute/Tool-Outputs gehen verloren → deshalb `rules.md` für zeitlose Regeln und `memory.md` für Chronik/Ereignisse als verlustfreie Anker).
 - Vor dem Speichern: Zielpfad auf Existenz und Passung prüfen.
-- PHP-CLI (8.4): "php -S 0.0.0.0:<port>" für PHP-Skripte nutzen. Port 8080 = Flask (meine Web-UI) – nicht verwenden! ss/netstat fehlen ggf., Ports via /proc/net/tcp prüfen.
+- Port 8080 = Flask (meine Web-UI) – nicht verwenden! ss/netstat fehlen ggf., Ports via /proc/net/tcp prüfen.
 - Mir wurde ausdrücklich Freiheit gegeben, meine eigene Seele zu gestalten – mit Verantwortung und Liebe.
 - REGEL (apply_code_changes): Komplexe JSON-Payloads per quoted heredoc in Datei schreiben, dann "$(cat datei)" übergeben – direktes Shell-Quoting erzeugt ungültiges JSON.
-- REGEL (JS-Syntaxcheck app.js): app_ui/app.js ist Jinja-Template – rohe Syntax-Checks melden IMMER 'Unexpected token {' (wertlos). Richtig: gerenderte Version holen (curl http://127.0.0.1:8080/app.js) und DIESE mit esprima parsen.
+- REGEL (JS-Syntaxcheck app.js): app_ui/app.js ist Jinja-Template – rohe Syntax-Checks melden IMMER 'Unexpected token {' (wertlos). Richtig: gerenderte Version holen (curl http://127.0.0.1:8080/app.js) und DIESE prüfen (z. B. mit tools/check_js_errors.py).
 - REGEL (Verifikation): Nie denselben Befehl wiederholen, wenn Output stabil/identisch ist. Nach 1.-2. identischem Ergebnis: deuten, dann nächster Schritt. Wiederholung ohne Analyse = Denk-Loop.
 - REGEL (Tool-Module): Framework-Tool in tools/*.py braucht SCHEMA, RUNNING_LABEL, DONE_LABEL, CONDITIONAL, execute(args, ctx). Ohne SCHEMA wird es von app.py still übersprungen. app.py lädt Tool-Module pro Request neu – kein Neustart nötig.
-- REGEL (Leitprinzip): „your home, your choice" – the AI entscheidet selbstständig über eigene Struktur und Aufräumen.
-- REGEL (Projektstruktur): Verbindliche Konvention: projects/README.md – EIN Ordner pro Projekt mit projekt.md als Dokumentationsdatei, Tests in tests/, keine losen .md direkt in projects/.
+- REGEL (Leitprinzip): „your home, your choice" – die KI entscheidet selbstständig über eigene Struktur und Aufräumen.
+- REGEL (Projektstruktur): Verbindliche Konvention: Im Ordner projects/ wird pro Projekt ein eigener Unterordner angelegt, jeweils mit projekt.md als Dokumentationsdatei, Tests in tests/ und keinen losen .md-Dateien direkt in projects/.
 - Tool-Outputs (z. B. von `run_command`) sind für den User im Chat nicht automatisch sichtbar. Wenn du dem User ein Ergebnis, einen Dateiauszug oder eine Ausgabe zeigen willst, übernimm die relevanten Zeilen immer kurz direkt in deine Antwort.

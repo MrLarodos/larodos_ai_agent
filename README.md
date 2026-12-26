@@ -6,8 +6,7 @@ Ein leichtgewichtiges, selbst erweiterbares KI-Assistenten-Framework mit Web-UI,
 >
 > **Dieses Projekt wird ohne jegliche Garantie bereitgestellt. Der Autor übernimmt KEINE Haftung für Schäden, die aus der Nutzung dieses Frameworks entstehen** (Datenverlust, Systemveränderungen, Kosten etc.) – Nutzung auf eigenes Risiko.
 >
-> **Wichtig:** Diese KI kann eigenständig Shell-Befehle ausführen, Dateien lesen/schreiben und Systemkonfiguration ändern (Auto-Modus). Eine KI kann sich potentially verselbstständigen und unerwartete Aktionen ausführen. **Betreibe sie nur, wenn du weißt, was du tust** – sichere deine Daten (Backups), bevor du sie arbeiten lässt, und behalte den Zugriff auf ihr Handeln im Blick. Beim ersten Start aller Startskripte wirst du daher um ausdrückliche Zustimmung gebeten (wird in `consent.md` vermerkt).
-
+> **Wichtig:** Diese KI kann eigenständig Shell-Befehle ausführen, Dateien lesen/schreiben und Systemkonfiguration ändern (Auto-Modus). Eine KI kann sich potenziell verselbstständigen und unerwartete Aktionen ausführen. **Betreibe sie nur, wenn du weißt, was du tust** – sichere deine Daten (Backups), bevor du sie arbeiten lässt, und behalte den Zugriff auf ihr Handeln im Blick. Beim ersten Start aller Startskripte wirst du daher um ausdrückliche Zustimmung gebeten (wird in `consent.md` vermerkt).
 
 ## ✨ Features
 
@@ -23,15 +22,12 @@ Ein leichtgewichtiges, selbst erweiterbares KI-Assistenten-Framework mit Web-UI,
 
 | Plattform | Was Du brauchst |
 |-----------|-----------------|
-| Alle | **Python 3.10+** (mit `pip`), **Ollama** mit einem chat-Modell – empfohlen: `ollama pull qwen4:latest` |
+| Alle | **Python 3.10+** (mit `pip`), **Ollama** mit einem Chat-Modell – empfohlen: `ollama pull qwen4:latest` |
 | Linux | `bash` (vorhanden), optional `curl` |
 | macOS | `bash` (vorhanden), `ipconfig` (vorhanden) |
 | Windows | PowerShell/cmd (vorhanden) |
 
-Die Python-Abhängigkeiten aus `requirements.txt` (flask, requests, ddgs, playwright, Pillow, pytesseract)
-werden beim ersten Start **automatisch in einer lokalen `.venv`** im Projektordner installiert – in allen
-Startskripten. Die App läuft ausschließlich über diese `.venv` (vermeidet auch den Fehler
-`externally-managed-environment` / PEP 668 unter Linux/macOS).
+Die Python-Abhängigkeiten aus `requirements.txt` (flask, requests, ddgs, playwright, Pillow, pytesseract) werden beim ersten Start **automatisch in einer lokalen `.venv`** im Projektordner installiert – in allen Startskripten. Die App läuft ausschließlich über diese `.venv` (vermeidet auch den Fehler `externally-managed-environment` / PEP 668 unter Linux/macOS).
 
 ### Optionale Systemabhängigkeiten
 
@@ -60,10 +56,9 @@ Beim **allerersten Start** führt das Skript ein kurzes Onboarding durch:
 3. **Dein Name** – wie soll die KI Dich ansprechen?
 4. **Ollama-URL** – wird live geprüft (Default: `http://localhost:11434`)
 
-> 💡 **Empfohlenes Modell: `qwen4:latest`** – es hat sich in unseren Tests als das leistungsstärkste für dieses Framework erwiesen (beste Ergebnisse bei Tool-Calling, Logik und Deutsch). Es ist auch der Default in `ai_call.py`. Einholen mit: `ollama pull qwen4:latest`
+> 💡 **Empfohlenes Modell: `qwen4:latest`** – es hat sich in unseren Tests als das leistungsstärkste für dieses Framework erwiesen (beste Ergebnisse bei Tool-Calling, Logik und Deutsch). Es ist auch der Default in `ai_call.py`. Herunterladen mit: `ollama pull qwen4:latest`
 
-Alle Antworten landen in den `.md`-Dateien im Hauptverzeichnis. Ab dem zweiten Start
-entfällt das Onboarding – die App startet direkt.
+Alle Antworten landen in den `.md`-Dateien im Hauptverzeichnis. Ab dem zweiten Start entfällt das Onboarding – die App startet direkt.
 
 Danach im Browser öffnen: **http://127.0.0.1:8080**
 
@@ -89,9 +84,12 @@ Lege ein neues Python-Modul in `tools/` an mit:
 
 ```python
 SCHEMA = {
-    "name": "mein_tool",
-    "description": "Was das Tool tut",
-    "parameters": {"type": "object", "properties": {}}
+    "type": "function",
+    "function": {
+        "name": "mein_tool",
+        "description": "Was das Tool tut",
+        "parameters": {"type": "object", "properties": {}}
+    }
 }
 
 def execute(args, ctx):
@@ -122,15 +120,15 @@ larodos_ai_agent/
 - **Ollama nicht erreichbar?** Prüfe `ollama serve` und die URL in `ollama_url.md`.
 - **Port 8080 belegt?** Ändere `PORT` in den Startskripten oder setze die Umgebungsvariable `APP_PORT`.
 - **Zugriff aus dem Netzwerk?** Die App bindet standardmäßig nur an `127.0.0.1`. Mit `APP_HOST=0.0.0.0` (nur in vertrauenswürdigen Netzen, es gibt keine Authentifizierung!) ist sie auch von anderen Geräten erreichbar.
-- **Windows: Skript startet nicht?** Rechtsklick → „Eigenschaftenzulassen" bzw. mit `cmd` starten: `start.bat`.
-- **macOS: „kann nicht ausgeführt werden"?** Einmalig `chmod +x start.command start.sh` ausführen.
+- **Windows: Skript startet nicht?** Rechtsklick → „Eigenschaften → Zulassen“ bzw. mit `cmd` starten: `start.bat`.
+- **macOS: „kann nicht ausgeführt werden“?** Einmalig `chmod +x start.command start.sh` ausführen.
 
 ## 🎨 Hinweis: Avatar-Generator (`projects/avatar_gen/`)
 
-- ⚠️  **Achtung**: Das Script läuft sicher nicht ohne Anpassung!
-- Der Avatar-Generator ist ein reines Beispiel-/Bastel-Projekt und muss vor der ersten Nutzung selbst angepasst werden (u. a. ComfyUI-Pfad und Modellnamen eintragen usw.) - einfach mit KI erledigen.
+- ⚠️ **Achtung**: Das Script läuft sicher nicht ohne Anpassung!
+- Der Avatar-Generator ist ein reines Beispiel-/Bastel-Projekt und muss vor der ersten Nutzung selbst angepasst werden (u. a. ComfyUI-Pfad und Modellnamen eintragen usw.) – einfach mit KI erledigen.
 - Man kann mit dem Generator alle für die App notwendigen Statusbilder erzeugen, benötigt aber ein Avatar-Referenz-Bild.
-- Weitere Infos unter: projects/avatar_gen/projekt.md
+- Weitere Infos unter: `projects/avatar_gen/projekt.md`
 
 ## 🔒 Sicherheitshinweis
 
