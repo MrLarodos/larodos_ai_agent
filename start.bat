@@ -122,6 +122,7 @@ if errorlevel 1 (
 )
 > "%~dp0ollama_url.md" echo !OLLAMA_URL!
 echo ✓ Ollama erreichbar. Gespeichert in ollama_url.md: !OLLAMA_URL!
+echo.
 
 :start
 REM --- Lokale virtuelle Umgebung (.venv) anlegen + Python-Module pruefen/installieren ---

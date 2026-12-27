@@ -89,6 +89,7 @@ if ! befüllt ollama_url.md; then
         if curl -sf --max-time 5 "$URL/api/tags" > /dev/null 2>&1; then
             echo "$URL" > "$DIR/ollama_url.md"
             echo "✓ Ollama erreichbar. Gespeichert in ollama_url.md: $URL"
+            echo ""
             break
         else
             echo "✗ FEHLER: Ollama ist unter $URL nicht erreichbar. Bitte erneut versuchen."

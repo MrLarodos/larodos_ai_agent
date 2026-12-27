@@ -785,8 +785,38 @@
     setInterval(() => { checkServerReload(); checkAutoStop(); checkAutoResume(true); }, 30000);
 
 
+    function initToolDetailToggle(node) {
+        const detailEl = node.querySelector('.tool-detail');
+        if (!detailEl || node.querySelector('.tool-detail-toggle')) return;
+        if (detailEl.clientHeight === 0) return;
+        if (detailEl.scrollHeight > detailEl.clientHeight + 1) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'tool-detail-toggle';
+            const lh = parseFloat(getComputedStyle(detailEl).lineHeight) || 18;
+            const extraLines = Math.max(1, Math.round(detailEl.scrollHeight / lh) - 4);
+            const moreLabel = `▶\uFE0E Mehr anzeigen (+${extraLines} ${extraLines === 1 ? 'Zeile' : 'Zeilen'})`;
+            btn.textContent = moreLabel;
+            btn.addEventListener('click', () => {
+                const expand = detailEl.classList.contains('clamped');
+                detailEl.classList.toggle('clamped', !expand);
+                detailEl.classList.toggle('expanded', expand);
+                btn.textContent = expand ? '▲ Weniger anzeigen' : moreLabel;
+            });
+            detailEl.after(btn);
+        } else {
+            detailEl.classList.remove('clamped');
+        }
+    }
+
     function toggleSys() {
-        chat.classList.toggle('hide-sys', !document.getElementById('sys-toggle').checked);
+        const sysOn = document.getElementById('sys-toggle').checked;
+        chat.classList.toggle('hide-sys', !sysOn);
+        if (sysOn) {
+            chat.querySelectorAll('.tool-msg').forEach(node => {
+                if (node.querySelector('.tool-detail.clamped')) initToolDetailToggle(node);
+            });
+        }
         autoScroll();
     }
 
@@ -1514,9 +1544,12 @@
             }
             const body = box.querySelector('.thought-body');
             body.textContent = thinking.trimStart();
-            box.scrollTop = 0;
-            if (box.classList.contains('open')) body.scrollLeft = 0;
-            else smoothScrollThoughtBody(body);
+            if (box.classList.contains('open')) {
+                body.scrollLeft = 0;
+            } else {
+                box.scrollTop = 0;
+                smoothScrollThoughtBody(body);
+            }
             box.classList.toggle('done', thinkingDone);
             const lbl = box.querySelector('.thought-label');
             if (lbl) lbl.textContent = thinkingDone ? '✅ Denken' : '🧠 Denken';
@@ -1711,11 +1744,12 @@
                         node.id = `tool-${data.id}`;
                         node.className = 'msg system tool-msg';
                         const detailEl = document.createElement('div');
-                        detailEl.className = 'tool-detail';
+                        detailEl.className = 'tool-detail clamped';
                         detailEl.textContent = data.detail || '';
                         node.appendChild(detailEl);
                         wrapper.appendChild(node);
                         feed.appendChild(wrapper);
+                        initToolDetailToggle(node);
                         autoScroll();
 
                     } else if (data.type === 'tool_output') {
@@ -1726,7 +1760,13 @@
                             const details = document.createElement('details');
                             details.className = 'tool-output-details';
                             const summary = document.createElement('summary');
-                            summary.textContent = `Ausgabe anzeigen (${lineCount} ${lineCount === 1 ? 'Zeile' : 'Zeilen'})`;
+                            const lineLabel = `${lineCount} ${lineCount === 1 ? 'Zeile' : 'Zeilen'}`;
+                            summary.textContent = `▶\uFE0E Ausgabe anzeigen (${lineLabel})`;
+                            details.addEventListener('toggle', () => {
+                                summary.textContent = details.open
+                                    ? `▼ Ausgabe ausblenden (${lineLabel})`
+                                    : `▶\uFE0E Ausgabe anzeigen (${lineLabel})`;
+                            });
                             const pre = document.createElement('pre');
                             pre.className = 'tool-output-pre';
                             pre.textContent = out;
