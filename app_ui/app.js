@@ -81,8 +81,41 @@
             } catch (e) {}
         }
 
+        /* Weicher Pad-Swell: Lowpass-Sweep filterStart -> filterPeak (bis Hälfte) -> filterStart, Gain-Attack/Release */
+        function padSwell(freqs, dur, type, vol, filterStart, filterPeak) {
+            if (!enabled) return;
+            const c = ensureCtx();
+            try {
+                const t0 = c.currentTime;
+                const attack = dur * 0.5;
+                const filt = c.createBiquadFilter();
+                filt.type = 'lowpass';
+                filt.frequency.setValueAtTime(filterStart, t0);
+                filt.frequency.linearRampToValueAtTime(filterPeak, t0 + attack);
+                filt.frequency.linearRampToValueAtTime(filterStart, t0 + dur);
+                const g = c.createGain();
+                g.gain.setValueAtTime(0.0001, t0);
+                g.gain.linearRampToValueAtTime(vol, t0 + dur * 0.5);
+                g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+                filt.connect(g); g.connect(master);
+                freqs.forEach(f => {
+                    const osc = c.createOscillator();
+                    osc.type = type || 'sine';
+                    osc.frequency.setValueAtTime(f, t0);
+                    osc.connect(filt);
+                    osc.start(t0); osc.stop(t0 + dur + 0.05);
+                });
+            } catch (e) {}
+        }
+
+        let compressTimer = null;
+        function compressPulse() { padSwell([98, 146.83], 1.45, 'sawtooth', 0.024, 130, 340); }
+        function compressStop() {
+            if (compressTimer) { clearInterval(compressTimer); compressTimer = null; }
+        }
+
         return {
-            setEnabled(v) { enabled = v; },
+            setEnabled(v) { enabled = v; if (!v) compressStop(); },
             isEnabled() { return enabled; },
             setVolume(v) { volume = v; if (master) master.gain.value = v; },
 
@@ -98,6 +131,14 @@
             tool() { tone(1200, 0.03, 'square', 0.042); tone(900, 0.03, 'square', 0.036, 0.06); },
             /* 6) Nachricht fertig: warmer Chime */
             msgDone() { tone(659, 0.12, 'sine', 0.072); tone(988, 0.22, 'sine', 0.06, 0.10); },
+            /* Header-Lasche: Einrasten + Pling */
+            headerToggle() {
+                tone(520, 0.09, 'sine', 0.04, 0, 220);
+                tone(783.99, 0.10, 'sine', 0.05, 0.09);
+                tone(1174.66, 0.28, 'sine', 0.05, 0.17);
+            },
+            /* Color-Picker: einzelner, dezenter Pling */
+            colorPick() { tone(1046.5, 0.18, 'sine', 0.042); },
             /* 7) Denken-Tick: sehr leiser Tiefton */
             thinkTick() { tone(220 + Math.random() * 40, 0.025, 'sine', 0.0166); },
             /* 8) Schreiben-Tick: deutlicher + höher */
@@ -136,7 +177,16 @@
             /* 15) Fanfare */
             fanfare() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.15, 'square', 0.048, i * 0.09)); tone(1568, 0.5, 'triangle', 0.048, 0.45); },
             /* 17) Chat leeren: kurzer Abwärts-Wusch */
-            clear() { noise(0.14, 0.045, 0, 1400); tone(320, 0.14, 'triangle', 0.06, 0, 110); }
+            clear() { noise(0.14, 0.045, 0, 1400); tone(320, 0.14, 'triangle', 0.06, 0, 110); },
+            /* 18) Komprimierung läuft: Sci-Fi-Quinte (Drone), synchron zur CSS-pulse-Animation (1.5 s) */
+            compressStart() {
+                if (compressTimer || !enabled) return;
+                compressPulse();
+                compressTimer = setInterval(compressPulse, 1500);
+            },
+            compressStop,
+            /* 19) Komprimierung fertig: ultra-dezent */
+            compressDone() { tone(659.25, 0.07, 'sine', 0.038, 0); tone(1318.51, 0.22, 'sine', 0.038, 0.065); }
         };
     })();
 
@@ -422,17 +472,23 @@
         updateHeaderBreak();
     }
 
-    // --- Header: Umbruch zwischen Gruppe 1 und 2 + Mülltonne bei Bedarf ans Ende von Zeile 1 ---
+    // --- Header: Umbruch zwischen Gruppe 1 und 2 + Farbwahl/Mülltonne bei Bedarf ans Ende von Zeile 1 ---
     function updateHeaderBreak() {
         const container = document.querySelector('.header-bar');
         const brk = document.getElementById('header-break');
         const clearBtn = document.getElementById('btn-clear');
+        const colorBtn = document.getElementById('btn-color-picker');
         if (!container || !brk) return;
 
-        if (clearBtn && container.lastElementChild !== clearBtn) {
-            container.appendChild(clearBtn);
+        // Standardposition: ganz am Ende, Farbwahl links neben der Mülltonne
+        if (colorBtn && clearBtn) {
+            if (container.lastElementChild !== clearBtn || clearBtn.previousElementSibling !== colorBtn) {
+                container.appendChild(colorBtn);
+                container.appendChild(clearBtn);
+            }
         }
 
+        const pair = [colorBtn, clearBtn].filter(Boolean);
         const items = [];
         for (const el of container.children) {
             if (el === brk) break;
@@ -442,18 +498,134 @@
         const needed = items.reduce((sum, el) => sum + el.offsetWidth, 0) + Math.max(0, items.length - 1) * gap;
         brk.style.display = needed <= container.clientWidth ? 'block' : 'none';
 
-        if (clearBtn && clearBtn.offsetWidth > 0) {
+        if (pair.length && clearBtn && clearBtn.offsetWidth > 0) {
             const visible = Array.from(container.children).filter(el => el !== brk && el.offsetWidth > 0);
             const firstTop = visible[0] ? visible[0].offsetTop : 0;
-            const prev = visible[visible.length - 2];
+            const others = visible.filter(el => !pair.includes(el));
+            const prev = others[others.length - 1];
             if (prev && clearBtn.offsetTop - prev.offsetTop > 10) {
-                const row1 = visible.filter(el => Math.abs(el.offsetTop - firstTop) < 10);
+                const row1 = visible.filter(el => !pair.includes(el) && Math.abs(el.offsetTop - firstTop) < 10);
+                const pairWidth = pair.reduce((sum, el) => sum + el.offsetWidth, 0) + (pair.length - 1) * gap;
                 const row1Width = row1.reduce((sum, el) => sum + el.offsetWidth, 0) + Math.max(0, row1.length - 1) * gap;
-                if (row1Width + gap + clearBtn.offsetWidth <= container.clientWidth) {
-                    row1[row1.length - 1].after(clearBtn);
+                if (row1.length && row1Width + gap + pairWidth <= container.clientWidth) {
+                    let anchor = row1[row1.length - 1];
+                    pair.forEach(el => { anchor.after(el); anchor = el; });
                 }
             }
         }
+    }
+
+    // --- Akzentfarbe ---
+    const DEFAULT_ACCENT = '#5373e4';
+    const ACCENT_PRESETS = [
+        {name: 'Standard-Blau', color: '#5373e4'},
+        {name: 'Smaragdgrün', color: '#2e9e6b'},
+        {name: 'Pink / Magenta', color: '#d63b8c'},
+        {name: 'Kräftiges Orange', color: '#d97724'},
+        {name: 'Violett', color: '#7c5ce6'},
+        {name: 'Petrol / Teal', color: '#1f8a9c'}
+    ];
+    function hexToRgb(hex) {
+        const m = /^#([0-9a-f]{6})$/i.exec(hex || '');
+        if (!m) return null;
+        const n = parseInt(m[1], 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    function rgbToHex(r, g, b) {
+        return '#' + [r, g, b].map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+    }
+    function mixRgb(rgb, target, f) {
+        return rgb.map((v, i) => v + (target[i] - v) * f);
+    }
+    function relLuminance(rgb) {
+        const lin = rgb.map(v => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+        return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+    }
+    function applyAccentColor(hex) {
+        let rgb = hexToRgb(hex);
+        if (!rgb) { hex = DEFAULT_ACCENT; rgb = hexToRgb(hex); }
+        hex = hex.toLowerCase();
+        const root = document.documentElement.style;
+        root.setProperty('--accent', hex);
+        root.setProperty('--accent-rgb', rgb.join(', '));
+        root.setProperty('--accent-border', rgbToHex(...mixRgb(rgb, [255, 255, 255], 0.25)));
+        root.setProperty('--accent-hover', rgbToHex(...mixRgb(rgb, [0, 0, 0], 0.18)));
+        // Kontrast-Schutz: bei sehr hellen Farben dunkle Schrift (Schwelle ~ Gleichgewicht Weiß/Dunkel)
+        root.setProperty('--accent-text', relLuminance(rgb) > 0.4 ? '#1a1c1e' : '#ffffff');
+        const input = document.getElementById('color-custom-input');
+        if (input) input.value = hex;
+        document.querySelectorAll('.color-swatch').forEach(b => b.classList.toggle('active', b.dataset.color === hex));
+    }
+    function setAccentColor(hex) {
+        applyAccentColor(hex);
+        saveUiConfig({accent_color: hex.toLowerCase()});
+    }
+    function positionColorPopover() {
+        const pop = document.getElementById('color-popover');
+        const btn = document.getElementById('btn-color-picker');
+        if (!pop || !btn) return;
+        const r = btn.getBoundingClientRect();
+        const w = pop.offsetWidth || 212;
+        pop.style.top = (r.bottom + 6) + 'px';
+        pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + 'px';
+    }
+    function setColorPopover(open) {
+        const pop = document.getElementById('color-popover');
+        const btn = document.getElementById('btn-color-picker');
+        if (!pop || !btn) return;
+        pop.classList.toggle('open', open);
+        btn.classList.toggle('open', open);
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) positionColorPopover();
+    }
+    function initColorPicker() {
+        const presets = document.getElementById('color-presets');
+        const pop = document.getElementById('color-popover');
+        const btn = document.getElementById('btn-color-picker');
+        if (!presets || !pop || !btn) return;
+        ACCENT_PRESETS.forEach(p => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'color-swatch';
+            b.style.background = p.color;
+            b.dataset.color = p.color;
+            b.title = p.name;
+            b.setAttribute('aria-label', p.name);
+            b.addEventListener('click', () => { setAccentColor(p.color); Sound.colorPick(); });
+            presets.appendChild(b);
+        });
+        const input = document.getElementById('color-custom-input');
+        if (input) {
+            input.addEventListener('input', () => applyAccentColor(input.value));
+            input.addEventListener('change', () => { setAccentColor(input.value); Sound.colorPick(); });
+        }
+        const reset = document.getElementById('color-reset');
+        if (reset) reset.addEventListener('click', () => { setAccentColor(DEFAULT_ACCENT); Sound.colorPick(); });
+        btn.addEventListener('click', (e) => { e.stopPropagation(); setColorPopover(!pop.classList.contains('open')); });
+        document.addEventListener('click', (e) => {
+            if (pop.classList.contains('open') && !pop.contains(e.target) && !btn.contains(e.target)) setColorPopover(false);
+        });
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pop.classList.contains('open')) setColorPopover(false); });
+        window.addEventListener('resize', () => { if (pop.classList.contains('open')) positionColorPopover(); });
+        applyAccentColor(uiConfig.accent_color || DEFAULT_ACCENT);
+    }
+
+    // --- Einklappbarer Header ---
+    function applyHeaderCollapsed(collapsed) {
+        document.body.classList.toggle('header-collapsed', collapsed);
+        const tab = document.getElementById('header-toggle-tab');
+        if (tab) {
+            tab.textContent = collapsed ? '▼' : '▲';
+            tab.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+            tab.setAttribute('aria-label', collapsed ? 'Kopfleiste ausklappen' : 'Kopfleiste einklappen');
+        }
+        if (collapsed) setColorPopover(false);
+        else updateHeaderBreak();
+    }
+    function toggleHeaderCollapsed() {
+        const collapsed = !document.body.classList.contains('header-collapsed');
+        applyHeaderCollapsed(collapsed);
+        saveUiConfig({header_collapsed: collapsed});
     }
 
     async function checkThinkSupport() {
@@ -561,6 +733,8 @@
         Sound.setEnabled(document.getElementById('sound-toggle').checked);
         updateMaxStepsUI();
         toggleSys();
+        applyAccentColor(cfg.accent_color || DEFAULT_ACCENT);
+        applyHeaderCollapsed(!!cfg.header_collapsed);
     }
 
     window.onload = async () => {
@@ -577,12 +751,18 @@
 
     // --- Auto-Reload: Server kann Frontend-Reload anfordern ---
     let reloadTimer = null;
+    let allowProgrammaticReload = false;
+    window.addEventListener('beforeunload', (e) => {
+        if (allowProgrammaticReload) return;
+        e.preventDefault();
+        e.returnValue = '';
+    });
     function checkServerReload() {
         fetch("/reload/check").then(r => r.json()).then(d => {
             if (d.reload > 0 && !reloadTimer) {
                 Sound.connBack();
                 appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🔄 Server-Update erkannt – Frontend lädt in ${d.reload} Sekunden neu.</div></div>`);
-                reloadTimer = setTimeout(() => location.reload(), d.reload * 1000);
+                reloadTimer = setTimeout(() => { allowProgrammaticReload = true; location.reload(); }, d.reload * 1000);
             }
         }).catch(() => {});
     }
@@ -1233,6 +1413,7 @@
         taskInput.focus();
     }
 
+    let compressSoundActive = false;
     async function runTask(autoMsg, explicitText = null, explicitFiles = null, displayLabel = null) {
         if (isGenerating) {
             if (!autoMsg) {
@@ -1496,6 +1677,14 @@
                         }
                         node.textContent = data.text || '';
                         node.classList.toggle('pulse', !!data.active);
+                        if (data.active) {
+                            compressSoundActive = true;
+                            Sound.compressStart();
+                        } else if (compressSoundActive) {
+                            compressSoundActive = false;
+                            Sound.compressStop();
+                            Sound.compressDone();
+                        }
                         autoScroll();
 
                     } else if (data.type === 'msg_status') {
@@ -1569,6 +1758,8 @@
                 scheduleConnectionErrorRecovery();
             }
         } finally {
+            compressSoundActive = false;
+            Sound.compressStop();
             setGeneratingState(false);
             Sound.msgDone();
             spinner.style.display = 'none';
@@ -1624,6 +1815,8 @@
         updateHeaderBreak();
         bind('think-toggle', 'change', () => toggleThink(true));
         feed.addEventListener('click', (e) => {
+            const link = e.target.closest('a[href]');
+            if (link) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
             const box = e.target.closest('.thought-box');
             if (box) {
                 box.classList.toggle('open');
@@ -1640,6 +1833,8 @@
         bind('sys-toggle', 'change', () => { toggleSys(); saveToggleSetting('sys-toggle', 'sys_enabled'); });
         bind('btn-clear', 'click', () => clearHistory());
         bind('btn-cam', 'click', () => openWebcam());
+        bind('header-toggle-tab', 'click', () => { toggleHeaderCollapsed(); Sound.headerToggle(); });
+        initColorPicker();
         bind('task', 'input', () => { replaceSmileys(); autoGrowTask(); });
         bind('task', 'keydown', (e) => handleKeyPress(e));
         bind('emoji-btn', 'click', (e) => toggleEmojiPicker(e));

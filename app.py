@@ -89,6 +89,8 @@ DEFAULT_CONFIG = {
     "freizeit_enabled": True,
     "sounds_enabled": True,
     "sys_enabled": True,
+    "accent_color": "#5373e4",
+    "header_collapsed": False,
 }
 
 
@@ -498,6 +500,11 @@ def _validate_ui_value(key, value):
     default = DEFAULT_CONFIG[key]
     if isinstance(default, bool):
         if not isinstance(value, bool):
+            raise ValueError(key)
+        return value
+    if key == "accent_color":
+        value = str(value).strip().lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", value):
             raise ValueError(key)
         return value
     if key == "model":

@@ -2,6 +2,12 @@
 
 Ein leichtgewichtiges, selbst erweiterbares KI-Assistenten-Framework mit Web-UI, Werkzeugen (Tools), Gedächtnis-Dateien und Anbindung an ein lokales **Ollama**-Modell.
 
+## 💡 Philosophie
+
+**Larodos AI Agent** ist ganz bewusst als **minimaler, simpler und lokaler Desktop-Assistent für Ollama** im Browser konzipiert – kein überladenes Framework und kein klassischer Server-Daemon. Statt komplexer Datenbanken, Benutzerverwaltung oder schwerer Abhängigkeiten setzt das Projekt auf überschaubaren Code, Klartext-Markdown-Dateien und eine direkte lokale Ausführung auf dem eigenen Rechner (oder in einem lokalen Container), sodass die KI dort bei aktivierten Werkzeugen eigenständig arbeiten kann.
+
+Wo der Ollama-Server selbst läuft, spielt dabei keine Rolle: auf demselben Rechner, auf einem anderen Gerät im Heimnetz oder auf einem entfernten Server im Internet. Der Einfachheit halber ist das Framework aktuell bewusst nur auf Ollama ausgelegt. Da die Modell-Anbindung sauber in `ai_call.py` gekapselt ist, lässt sie sich als Open-Source-Projekt bei Bedarf aber jederzeit auf eigene Backends oder APIs anpassen.
+
 > ## ⚠️ Disclaimer & Haftungsausschluss
 >
 > **Dieses Projekt wird ohne jegliche Garantie bereitgestellt. Der Autor übernimmt KEINE Haftung für Schäden, die aus der Nutzung dieses Frameworks entstehen** (Datenverlust, Systemveränderungen, Kosten etc.) – Nutzung auf eigenes Risiko.
@@ -62,6 +68,19 @@ Alle Antworten landen in den `.md`-Dateien im Hauptverzeichnis. Ab dem zweiten S
 
 Danach im Browser öffnen: **http://127.0.0.1:8080**
 
+## 🔄 Updates
+
+```bash
+python3 update.py          # Linux/macOS auch: ./update.py – Windows: python update.py
+python3 update.py --force  # Update erzwingen
+```
+
+- **Whitelist-Update:** Aktualisiert nur Kern-Dateien und `app_ui/*` (ein eigenes `app_ui/wallpaper.jpeg` bleibt geschützt).
+- **Automatisches Backup** vor dem Überschreiben in `archive/update_backup_<zeitstempel>/`.
+- **Persönliche Dateien** (`*.md`, `config.json`, `tools/`, `avatar/`, `projects/`) bleiben unangetastet.
+- **Abhängigkeiten:** Änderungen an `requirements.txt` werden erkannt und die `.venv` wird bei Bedarf automatisch aktualisiert.
+- **Privates Repo:** Der Updater fragt einmalig nach einem GitHub Personal Access Token und speichert ihn lokal in `.github_token` (über `.gitignore` geschützt).
+
 ## ⚙️ Konfiguration
 
 | Datei | Zweck |
@@ -104,6 +123,7 @@ Die App lädt Tool-Module **pro Request neu** – ein Neustart ist nicht nötig.
 larodos_ai_agent/
 ├── app.py              # Flask-Server (Port 8080)
 ├── ai_call.py          # Anbindung an Ollama
+├── update.py           # Updater (Whitelist-Update mit Backup)
 ├── app_ui/             # Web-Frontend (HTML/JS/CSS)
 ├── avatar/             # Avatar-Bilder
 │   ├── avatar_male/    # Männliche Avatar-Bilder

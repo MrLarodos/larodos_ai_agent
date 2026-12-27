@@ -61,7 +61,17 @@
         <label class="toggle-container" title="System- und Tool-Statusmeldungen im Chat anzeigen oder ausblenden">
             <input type="checkbox" id="sys-toggle" checked> System
         </label>
+        <button class="btn-color-picker" id="btn-color-picker" title="Akzentfarbe ändern" aria-haspopup="true" aria-expanded="false">🎨</button>
         <button class="btn-clear" id="btn-clear" title="Chat-Verlauf komplett leeren">🗑️</button>
+    </div>
+    <button type="button" id="header-toggle-tab" title="Kopfleiste ein-/ausklappen" aria-label="Kopfleiste einklappen" aria-expanded="true">▲</button>
+    <div class="color-popover" id="color-popover" role="dialog" aria-label="Akzentfarbe wählen">
+        <div class="color-presets" id="color-presets"></div>
+        <div class="color-custom">
+            <input type="color" id="color-custom-input" value="#5373e4" title="Eigene Farbe wählen">
+            <span>Eigene</span>
+            <button type="button" class="color-reset" id="color-reset" title="Zurück auf Standard-Blau">↺ Reset</button>
+        </div>
     </div>
 
     <div class="chat-wrap">
