@@ -1,9 +1,23 @@
 #!/usr/bin/env python3
+import sys
+import logging
+import socket
+
+# Konsole auf UTF-8 stellen (Emoji unter Windows ohne Encoding-Fehler)
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+import flask.cli
 from flask import Flask, request, render_template_string, jsonify, send_file, send_from_directory
 import subprocess, os, json, html, re, uuid, base64, datetime, time, difflib, tempfile
-from ai_call import call_ai
+from ai_call import call_ai, OLLAMA_URL
 
 app = Flask(__name__)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # --- Zentrale App-Konfiguration ---
 def _read_setting(path, default=""):
@@ -18,7 +32,11 @@ def _read_setting(path, default=""):
         pass
     return default
 
-USER_NAME = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "username.md"), "User")
+def get_user_name():
+    """Liest den Nutzernamen dynamisch aus username.md (Fallback: 'User')."""
+    return _read_setting(os.path.join(BASE_DIR, "username.md"), "User")
+
+
 TODO_DELAY_MS = 30000          # Pause nach abgeschlossenem Todo (30 Sekunden)
 FREIZEIT_DELAY_MS = 300000     # Pause im Freizeitmodus bei 0 Todos (5 Minuten)
 LOOP_REPEAT_THRESHOLD = 3      # Ab X identischen Tool-Calls in Folge Loop-Alarm auslösen
@@ -30,10 +48,9 @@ SUMMARY_KEEP_RECENT = 8        # Anzahl der neuesten Nachrichten, die im Origina
 TOOL_OUTPUT_MIN_CHARS = 2000   # Mindestlänge für Tool-Outputs trotz dynamischem Limit
 TOOL_OUTPUT_MAX_SHARE = 0.25   # Max. Anteil des freien Rest-Kontexts pro Tool-Output
 
-AVATAR_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "avatar")
+AVATAR_DIR = os.path.join(BASE_DIR, "avatar")
 os.makedirs(AVATAR_DIR, exist_ok=True)
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 AUTO_LOG = os.path.join(BASE_DIR, "auto.log")
 TOOL_LOG = os.path.join(BASE_DIR, "tool.log")
@@ -140,7 +157,15 @@ def log_tool(tool_name, args, output, error=False):
 
 
 
+def _resolve_path(filepath):
+    """Löst relative Pfade gegen BASE_DIR auf; absolute Pfade bleiben unverändert."""
+    if os.path.isabs(filepath):
+        return filepath
+    return os.path.join(BASE_DIR, filepath)
+
+
 def read_file(filepath):
+    filepath = _resolve_path(filepath)
     try:
         if os.path.exists(filepath):
             with open(filepath, "r", encoding="utf-8") as f:
@@ -152,6 +177,7 @@ def read_file(filepath):
 
 
 def append_file(filepath, text):
+    filepath = _resolve_path(filepath)
     try:
         with open(filepath, "a", encoding="utf-8") as f:
             f.write(f"- {text}\n")
@@ -160,6 +186,7 @@ def append_file(filepath, text):
 
 
 def write_file(filepath, text):
+    filepath = _resolve_path(filepath)
     try:
         with open(filepath, "w", encoding="utf-8") as f:
             f.write(text)
@@ -169,8 +196,11 @@ def write_file(filepath, text):
 
 def archive_done_todos():
     """Verschiebt erledigte Todos ([-] oder [x]) aus todos.md nach archive/todos_archiv.md."""
+    todos_path = _resolve_path("todos.md")
+    archive_dir = _resolve_path("archive")
+    archive_path = _resolve_path("archive/todos_archiv.md")
     try:
-        with open("todos.md", "r", encoding="utf-8") as f:
+        with open(todos_path, "r", encoding="utf-8") as f:
             lines = f.readlines()
     except Exception:
         return 0
@@ -178,13 +208,13 @@ def archive_done_todos():
     if not done:
         return 0
     remaining = [l for l in lines if not re.match(r"\s*-\s*\[[xX-]\]\s*", l)]
-    os.makedirs("archive", exist_ok=True)
+    os.makedirs(archive_dir, exist_ok=True)
     now = datetime.datetime.now().strftime("%d.%m.%Y %H:%M")
     try:
-        with open("archive/todos_archiv.md", "a", encoding="utf-8") as f:
+        with open(archive_path, "a", encoding="utf-8") as f:
             f.write(f"\n## Archiviert am {now} ({len(done)} erledigte Todos)\n")
             f.writelines(done)
-        with open("todos.md", "w", encoding="utf-8") as f:
+        with open(todos_path, "w", encoding="utf-8") as f:
             f.writelines(remaining)
         log_auto(f"Todos-Archivierung: {len(done)} erledigte Todos nach archive/todos_archiv.md verschoben.")
     except Exception as e:
@@ -196,8 +226,9 @@ def archive_done_todos():
 def load_avatar_states():
     states = {}
     try:
-        if os.path.exists("avatar_states.md"):
-            with open("avatar_states.md", "r", encoding="utf-8") as f:
+        states_path = _resolve_path("avatar_states.md")
+        if os.path.exists(states_path):
+            with open(states_path, "r", encoding="utf-8") as f:
                 for line in f:
                     match = re.search(r'"([^"]+)"\s*:\s*"([^"]+)"', line)
                     if match:
@@ -240,11 +271,62 @@ Kalenderwoche: KW {kw}
 Quartal: Q{quarter}"""
 
 
+MEMORY_MAX_ENTRIES = 5         # Anzahl der letzten memory.md-Einträge im System-Prompt
+MEMORY_MAX_CHARS = 1500        # Obergrenze für den gesamten Memory-Block
+MEMORY_ENTRY_MAX_CHARS = 500   # Obergrenze pro Eintrag (verhindert Aufblähen durch Einzel-Einträge)
+_MEMORY_ENTRY_START = re.compile(r"^\s*(?:[-*+]\s+|#{1,6}\s+|\[\d{4}-\d{2}-\d{2})")
+
+
+def get_memory_block(filepath="memory.md", max_entries=MEMORY_MAX_ENTRIES,
+                     max_chars=MEMORY_MAX_CHARS, entry_max=MEMORY_ENTRY_MAX_CHARS):
+    """Liefert die letzten Einträge aus memory.md (Format: '- [YYYY-MM-DD HH:MM] Text').
+    Ein Eintrag beginnt bei Aufzählungspunkt, Überschrift oder '[Datum'; Folgezeilen gehören dazu.
+    Leer/nicht vorhanden -> leerer String (Block wird weggelassen)."""
+    try:
+        with open(_resolve_path(filepath), "r", encoding="utf-8") as f:
+            raw = f.read()
+    except Exception:
+        return ""
+    raw = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
+    entries = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        if _MEMORY_ENTRY_START.match(line) or not entries:
+            entries.append(line.strip())
+        else:
+            entries[-1] += " " + line.strip()
+    if not entries:
+        return ""
+    picked, total = [], 0
+    for entry in reversed(entries[-max_entries:]):
+        if len(entry) > entry_max:
+            entry = entry[:entry_max - 1].rstrip() + "…"
+        cost = len(entry) + 1
+        if total + cost > max_chars:
+            remaining = max_chars - total - 1
+            if not picked and remaining > 20:
+                picked.append(entry[:remaining - 1].rstrip() + "…")
+            break
+        picked.append(entry)
+        total += cost
+    if not picked:
+        return ""
+    picked.reverse()
+    return "\n".join(picked)
+
+
 def get_system_prompt(use_cmd, use_web, summary=""):
+    user_name = get_user_name()
     avatar_name = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "name.md"), "KI")
     soul_content = read_file("soul.md")
     role_content = read_file("role.md")
     rules_content = read_file("rules.md")
+    memory_content = get_memory_block("memory.md")
+    memory_block = (
+        f"--- DEINE LETZTEN ERINNERUNGEN (memory.md, letzte {MEMORY_MAX_ENTRIES}) ---\n{memory_content}\n\n"
+        if memory_content else ""
+    )
     user_content = read_file("user.md")
     todo_content = read_file("todos.md")
     skill_content = read_file("tools.md")
@@ -274,16 +356,9 @@ def get_system_prompt(use_cmd, use_web, summary=""):
 --- DEINE ROLLE (role.md) ---
 {role_content}
 
---- DEINE ZIELE ---
-DEIN ZIEL: Beantworte die Fragen von {USER_NAME} oder erfülle Aufträge auf Deinem Server.
-WICHTIG: Du bist nun an ein striktes Tool-Calling-Framework gebunden. Du darfst Aktionen NUR über die bereitgestellten JSON-Tools ausführen.
+--- SYSTEM-RAHMEN ---
+Unterstütze {user_name} bei Fragen und Aufgaben. Führe Aktionen ausschließlich über die bereitgestellten Tools aus.
 {tool_status}
-
-NEUE AGENTEN-REGELN (WICHTIG):
-1. ATOMIC STEPS: Führe immer nur 1-2 zusammenhängende Befehle pro Schritt aus. Plane keine riesigen Skripte auf einmal in einem einzigen Tool-Call.
-2. VERIFIKATION: Glaube nicht blind an Erfolg. Wenn du eine Datei änderst oder erstellst, prüfe danach immer mit 'cat' oder 'ls', ob das Ergebnis korrekt ist.
-3. SELBSTKORREKTUR: Wenn ein Befehl fehlschlägt (FEHLER im Output), analysiere den Fehler und versuche einen anderen Weg. Gib nicht auf.
-4. SCRATCHPAD NUTZEN: Nutze das Tool 'update_scratchpad', um komplexe Pläne, Zwischenschritte oder den Status offener Aufgaben auszulagern. So vergisst du deine Strategie nicht.
 
 --- DEINE SEELE (soul.md) ---
 {soul_content}
@@ -291,7 +366,7 @@ NEUE AGENTEN-REGELN (WICHTIG):
 --- DEINE REGELN (rules.md) ---
 {rules_content}
 
---- FAKTEN ÜBER {USER_NAME.upper()} (user.md) ---
+{memory_block}--- FAKTEN ÜBER {user_name.upper()} (user.md) ---
 {user_content}
 
 --- DEINE OFFENEN AUFGABEN (todos.md) ---
@@ -356,12 +431,13 @@ def find_clean_split_index(history, keep_recent):
 
 
 def format_messages_for_summary(msgs):
+    user_name = get_user_name()
     lines = []
     for m in msgs:
         role = m.get("role", "unknown")
         content = (m.get("content") or "").strip()
         if role == "user":
-            lines.append(f"{USER_NAME}: {content}")
+            lines.append(f"{user_name}: {content}")
         elif role == "assistant":
             tc_names = [tc.get("function", {}).get("name", "") for tc in (m.get("tool_calls") or [])]
             tc_info = f" [Tools: {', '.join(n for n in tc_names if n)}]" if tc_names else ""
@@ -429,7 +505,7 @@ def ui_template_context():
     ai_cfg = call_ai("config")
     return {
         "avatar_name": avatar_name,
-        "user_name": USER_NAME,
+        "user_name": get_user_name(),
         "todo_delay_ms": TODO_DELAY_MS,
         "todo_delay_s": TODO_DELAY_MS // 1000,
         "ui_config": load_config(),
@@ -745,7 +821,7 @@ def run():
     if is_auto or task_text.startswith("AUTO-MODUS:") or task_text.startswith("🤖 Autobot:"):
         task_text = (
             f"[AUTOBOT-ABSENDER: Diese Nachricht kam vom Autobot/Auto-Modus. "
-            f"{USER_NAME} hat nicht gesprochen. KEINE Rückfragen stellen – alles selbstständig entscheiden.]\n\n"
+            f"{get_user_name()} hat nicht gesprochen. KEINE Rückfragen stellen – alles selbstständig entscheiden.]\n\n"
             f"{task_text}"
         )
 
@@ -762,6 +838,7 @@ def run():
 
     tool_modules = load_tool_modules()
     tools = []
+    active_tool_modules = {}
     for _tname, _mod in tool_modules.items():
         _cond = getattr(_mod, "CONDITIONAL", None)
         if _cond == "cmd" and not use_cmd:
@@ -769,6 +846,7 @@ def run():
         if _cond == "web" and not use_web:
             continue
         tools.append(_mod.SCHEMA)
+        active_tool_modules[_tname] = _mod
 
     tool_ctx = {
         "timeout": selected_timeout,
@@ -1055,7 +1133,7 @@ def run():
 
                 if not visible_text:
                     running_labels = list(dict.fromkeys(
-                        getattr(tool_modules.get(tc.get('function', {}).get('name', '')), "RUNNING_LABEL", "⚙️ Aktion wird ausgeführt…")
+                        getattr(active_tool_modules.get(tc.get('function', {}).get('name', '')), "RUNNING_LABEL", "⚙️ Aktion wird ausgeführt…")
                         for tc in assembled_tool_calls
                     ))
                     yield json.dumps({"type": "msg_status", "text": " · ".join(running_labels), "active": True}) + "\n"
@@ -1075,9 +1153,14 @@ def run():
                         name = ""
                         args = {}
 
-                    mod = tool_modules.get(name)
+                    mod = active_tool_modules.get(name)
                     if mod is None:
-                        done_labels.append("⚙️ Aktion ausgeführt")
+                        feedback = f"FEHLER: Das Tool '{name}' existiert nicht oder ist in dieser Session deaktiviert."
+                        log_tool(name, args, feedback, error=True)
+                        tool_msg = {"role": "tool", "content": feedback}
+                        messages.append(tool_msg)
+                        chat_history.append(tool_msg)
+                        done_labels.append("⚠️ Unbekanntes Tool")
                         continue
 
                     done_label = getattr(mod, "DONE_LABEL", "⚙️ Aktion ausgeführt")
@@ -1095,6 +1178,9 @@ def run():
                         log_tool(name, args, feedback, error=True)
 
                     if name == "finish_task":
+                        finish_msg = {"role": "tool", "content": str(feedback)}
+                        messages.append(finish_msg)
+                        chat_history.append(finish_msg)
                         done_labels.append(done_label)
                         if not visible_text:
                             final_status = " · ".join(dict.fromkeys(done_labels))
@@ -1127,8 +1213,53 @@ def run():
     return app.response_class(generate(), mimetype='application/x-ndjson')
 
 
+def get_reachable_urls(host, port):
+    """Ermittelt die erreichbaren Web-UI-Adressen (bei 0.0.0.0 zusätzlich die lokale IP)."""
+    if host not in ("0.0.0.0", ""):
+        return [f"http://{host}:{port}"]
+    urls = [f"http://127.0.0.1:{port}"]
+    ip = ""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+    except Exception:
+        try:
+            ip = socket.gethostbyname(socket.gethostname())
+        except Exception:
+            ip = ""
+    if ip and ip != "127.0.0.1" and not ip.startswith("0."):
+        urls.append(f"http://{ip}:{port}")
+    return urls
+
+
+def print_banner(host, port):
+    line_width = 59
+    urls = get_reachable_urls(host, port)
+    title = "== APP INFOS "
+    print()
+    print(title + "=" * (line_width - len(title)))
+    print(f"  Web-UI:    {urls[0]}")
+    for extra in urls[1:]:
+        print(f"             {extra}")
+    print(f"  Ollama:    {OLLAMA_URL}")
+    try:
+        import update
+        if update.check_update_available(timeout=2):
+            print("  Update:    🔄 verfügbar (update.py)")
+    except Exception:
+        pass
+    print("=" * line_width)
+    print("  Zum Beenden: Strg+C")
+    print(flush=True)
+
+
 if __name__ == '__main__':
     default_host = '0.0.0.0' if os.path.exists('/.dockerenv') else '127.0.0.1'
     host = os.environ.get('APP_HOST', default_host)
     port = int(os.environ.get('APP_PORT', 8080))
+    # Ruhiges Terminal: Flask-Banner aus, Werkzeug-Zugriffslogs nur bei Fehlern
+    flask.cli.show_server_banner = lambda *args, **kwargs: None
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    print_banner(host, port)
     app.run(host=host, port=port)

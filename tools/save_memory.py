@@ -12,7 +12,7 @@ SCHEMA = {
             "Speichert ein Ereignis, einen abgeschlossenen Meilenstein oder eine Erinnerung "
             "mit Zeitstempel im passiven Langzeit-Gedächtnis (memory.md). "
             "NICHT für zeitlose Betriebsregeln verwenden (dafür ist rules.md / save_rule zuständig). "
-            "memory.md wird nicht automatisch in den Kontext geladen und dient als Chronik zum Nachschlagen."
+            "Die letzten 5 Einträge werden automatisch in den System-Prompt geladen; ältere dienen als Chronik zum Nachschlagen."
         ),
         "parameters": {
             "type": "object",

@@ -123,11 +123,5 @@ fi
 [ -f /.dockerenv ] && DEFAULT_HOST="0.0.0.0" || DEFAULT_HOST="127.0.0.1"
 HOST="${APP_HOST:-$DEFAULT_HOST}"
 export APP_HOST="$HOST" APP_PORT="$PORT"
-echo ""
-echo "=================================================="
-echo "  Starte die App ..."
-echo "  Web-UI:    http://$HOST:$PORT"
-echo "  Ollama:    $OLLAMA_URL"
-echo "=================================================="
 cd "$DIR"
 exec "$PY" app.py

@@ -171,6 +171,25 @@ def prompt_for_token(prompt_text: str) -> str:
     return token
 
 
+def check_update_available(timeout: float = 2) -> bool:
+    """Stille Prüfung: True nur, wenn auf GitHub ein neuerer Commit als lokal vorliegt.
+    Keine Ausgabe, keine Rückfragen; bei jedem Fehler (offline, Timeout, Auth) -> False."""
+    try:
+        local_sha = read_local_commit()
+        if not local_sha:
+            return False
+        token = os.environ.get("GITHUB_TOKEN", "").strip() or read_saved_token()
+        url = f"https://api.github.com/repos/{REPO}/commits/{BRANCH}"
+        headers = build_headers(token)
+        headers["Accept"] = "application/vnd.github.sha"
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            latest_sha = resp.read().decode("utf-8").strip()
+        return bool(latest_sha) and len(latest_sha) >= 7 and latest_sha != local_sha
+    except Exception:
+        return False
+
+
 def main() -> int:
     force = "--force" in sys.argv
     env_token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -360,5 +379,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if "--check" in sys.argv:
+        available = check_update_available()
+        print("update available" if available else "no update")
+        sys.exit(0 if available else 1)
     os.system("cls" if os.name == "nt" else "clear")
     sys.exit(main())

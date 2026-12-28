@@ -149,11 +149,5 @@ if errorlevel 1 (
 )
 if not defined APP_HOST set APP_HOST=127.0.0.1
 set APP_PORT=%PORT%
-echo.
-echo ==================================================
-echo   Starte die App ...
-echo   Web-UI:    http://!APP_HOST!:%PORT%
-echo   Ollama:    !OLLAMA_URL!
-echo ==================================================
 "!VENV_PY!" app.py
 pause
