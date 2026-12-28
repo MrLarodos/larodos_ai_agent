@@ -1571,7 +1571,8 @@
             let rendered = renderFormattedMessage(textToRender, '', aiThinkingDone);
             if (!textToRender.trim() && aiToolStatus) {
                 const cls = aiToolStatusActive ? 'tool-status-note pulse' : 'tool-status-note';
-                const statusHtml = `<span class="${cls}">${escapeHtml(aiToolStatus)}</span>`;
+                const escapedStatus = escapeHtml(aiToolStatus).replace(/^(\p{Extended_Pictographic}\uFE0F?\s*)/u, '<span class="status-emoji">$1</span>');
+                const statusHtml = `<span class="${cls}">${escapedStatus}</span>`;
                 rendered = rendered ? rendered + statusHtml : statusHtml;
             }
             currentMsgNode.querySelector('.content').innerHTML = rendered || '<span class="pulse">...</span>';

@@ -97,6 +97,7 @@ body { font-family: 'Segoe UI', Tahoma, sans-serif; background: linear-gradient(
         .thought-box.open .thought-body { line-height: normal; padding: 4px 10px 8px 10px; margin-top: 0; text-indent: 0; white-space: pre-wrap; overflow-x: visible; }
         .thought-box.open .thought-body, .thought-box.done .thought-body { filter: none; }
         .tool-status-note { color: #b9bbbe; font-size: 13px; font-style: italic; display: inline-block; }
+        .tool-status-note .status-emoji { font-style: normal; }
         .pulse { animation: pulse 1.5s infinite; color: #b9bbbe; font-weight: bold; }
         .tool-status-note.pulse { font-weight: normal; }
         @keyframes pulse { 0% { opacity: 0.3; } 50% { opacity: 1; } 100% { opacity: 0.3; } }
