@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Tool: run_command
-Fuehrt einen Kommandozeilenbefehl in Debian aus.
+Fuehrt einen Kommandozeilenbefehl auf dem lokalen System aus (Linux, macOS oder Windows).
 Nur verfuegbar, wenn use_cmd in der Anfrage gesetzt ist.
 """
 

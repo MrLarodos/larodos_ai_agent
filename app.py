@@ -13,9 +13,49 @@ for _stream in (sys.stdout, sys.stderr):
 import flask.cli
 from flask import Flask, request, render_template_string, jsonify, send_file, send_from_directory
 import subprocess, os, json, html, re, uuid, base64, datetime, time, difflib, tempfile
+from urllib.parse import urlparse
 from ai_call import call_ai, OLLAMA_URL
 
 app = Flask(__name__)
+
+# --- CSRF-/Origin-Schutz für schreibende Requests ---
+_WRITE_METHODS = ("POST", "PUT", "DELETE", "PATCH")
+_LOCAL_HOSTNAMES = ("localhost", "127.0.0.1")
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin_is_allowed(origin, host_header):
+    """Erlaubt nur Origins vom selben Host (Host-Header) bzw. localhost/127.0.0.1 mit passendem Port."""
+    try:
+        o = urlparse(origin)
+        o_host = (o.hostname or "").lower()
+        if o.scheme not in _DEFAULT_PORTS or not o_host:
+            return False
+        o_port = o.port or _DEFAULT_PORTS[o.scheme]
+        h = urlparse("//" + (host_header or ""))
+        h_host = (h.hostname or "").lower()
+        h_port = h.port or _DEFAULT_PORTS[o.scheme]
+    except ValueError:
+        return False
+    if o_port != h_port:
+        return False
+    if o_host == h_host:
+        return True
+    return o_host in _LOCAL_HOSTNAMES and h_host in _LOCAL_HOSTNAMES
+
+
+@app.before_request
+def block_foreign_origins():
+    """Weist schreibende Requests mit fremdem Origin-Header mit 403 ab (Schutz vor Cross-Site-Requests).
+    Requests ohne Origin-Header (z. B. Tools per requests/curl) bleiben erlaubt."""
+    if request.method not in _WRITE_METHODS:
+        return None
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return None
+    if _origin_is_allowed(origin, request.host):
+        return None
+    return jsonify({"error": "Forbidden: Origin nicht erlaubt"}), 403
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 

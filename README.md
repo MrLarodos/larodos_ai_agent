@@ -13,6 +13,8 @@ Wo der Ollama-Server selbst läuft, spielt dabei keine Rolle: auf demselben Rech
 > **Dieses Projekt wird ohne jegliche Garantie bereitgestellt. Der Autor übernimmt KEINE Haftung für Schäden, die aus der Nutzung dieses Frameworks entstehen** (Datenverlust, Systemveränderungen, Kosten etc.) – Nutzung auf eigenes Risiko.
 >
 > **Wichtig:** Diese KI kann eigenständig Shell-Befehle ausführen, Dateien lesen/schreiben und Systemkonfiguration ändern (Auto-Modus). Eine KI kann sich potenziell verselbstständigen und unerwartete Aktionen ausführen. **Betreibe sie nur, wenn du weißt, was du tust** – sichere deine Daten (Backups), bevor du sie arbeiten lässt, und behalte den Zugriff auf ihr Handeln im Blick. Beim ersten Start aller Startskripte wirst du daher um ausdrückliche Zustimmung gebeten (wird in `config.json` vermerkt).
+>
+> **🛡️ Empfehlung: Betreibe den Agenten isoliert** – am besten in einem **Docker-Container oder in einer virtuellen Maschine (VM)**, **nicht als root/Administrator** und ohne Zugriff auf sensible Verzeichnisse, Zugangsdaten oder produktive Systeme. Aktiviere Shell-Zugriff (`cmd_enabled`) nur dort, wo ein Fehlverhalten der KI keinen Schaden anrichten kann.
 
 ## ✨ Features
 
@@ -67,7 +69,7 @@ Beim **allerersten Start** führt das Skript ein kurzes Onboarding durch:
 
 Alle Antworten landen in der zentralen `config.json` (`onboarding.py`, nur Python-Stdlib). Alte Einzeldateien (`name.md`, `username.md`, ...) werden beim nächsten Start automatisch migriert. Ab dem zweiten Start entfällt das Onboarding – die App startet direkt.
 
-Danach im Browser öffnen: **http://127.0.0.1:<port>** (Standard: 8080, siehe `port` in `config.json`)
+Danach im Browser öffnen: **`http://127.0.0.1:<port>`** (Standard: 8080, siehe `port` in `config.json`)
 
 ## 🔄 Updates
 
@@ -80,7 +82,7 @@ python3 update.py --force  # Update erzwingen
 - **Automatisches Backup** vor dem Überschreiben in `archive/update_backup_<zeitstempel>/`.
 - **Persönliche Dateien** (`*.md`, `config.json`, `tools/`, `avatar/`, `projects/`) bleiben unangetastet.
 - **Abhängigkeiten:** Änderungen an `requirements.txt` werden erkannt und die `.venv` wird bei Bedarf automatisch aktualisiert.
-- **Privates Repo:** Der Updater fragt einmalig nach einem GitHub Personal Access Token und speichert ihn lokal in `.github_token` (über `.gitignore` geschützt).
+- **Öffentliches Repo:** Der Updater lädt das öffentliche GitHub-Repository ohne Anmeldung herunter. Optional kannst Du ein GitHub Personal Access Token über die Umgebungsvariable `GITHUB_TOKEN` oder lokal in `.github_token` (über `.gitignore` geschützt) hinterlegen, z. B. um API-Rate-Limits zu umgehen oder einen privaten Fork zu aktualisieren.
 
 ## ⚙️ Konfiguration
 
@@ -158,3 +160,5 @@ Der Code dieses Frameworks wurde **mit Unterstützung von KI** entwickelt. Nutzu
 ## 📄 Lizenz
 
 Veröffentlicht unter der MIT-Lizenz – Details siehe [LICENSE](LICENSE).
+
+**Bilder:** Die mitgelieferten Avatare (`avatar/`, `projects/avatar_gen/input/`) und das Wallpaper (`app_ui/wallpaper.jpeg`) sind selbst KI-generiert bzw. selbst erstellt und stehen ebenfalls unter der Projekt-Lizenz (MIT).

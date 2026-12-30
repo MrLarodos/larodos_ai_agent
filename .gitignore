@@ -20,3 +20,13 @@ __pycache__/
 .github_token
 archive/
 config.json
+
+# Laufzeit-Arbeitsdateien der KI
+todos.md
+scratchpad.md
+
+# Umgebung & Editor/OS
+.env
+.env.*
+.DS_Store
+.vscode/
