@@ -36,6 +36,25 @@ WHITELIST_FILES = [
     "start.command",
     "README.md",
     "update.py",
+    "tools/apply_code_changes.py",
+    "tools/ask_doc.py",
+    "tools/check_js_errors.py",
+    "tools/file_content_change.py",
+    "tools/finish_task.py",
+    "tools/read_file.py",
+    "tools/restart_app.sh",
+    "tools/run_command.py",
+    "tools/save_memory.py",
+    "tools/save_rule.py",
+    "tools/save_todo.py",
+    "tools/save_user_fact.py",
+    "tools/search_internet.py",
+    "tools/see_image.py",
+    "tools/set_automode_on.py",
+    "tools/set_reload_frontend.py",
+    "tools/suche_im_internet.py",
+    "tools/update_scratchpad.py",
+    "tools/view_image.py",
 ]
 
 # Dateien, die nur kopiert werden, wenn sie lokal noch nicht existieren
@@ -43,7 +62,13 @@ KEEP_IF_EXISTS = {
     os.path.normpath("app_ui/wallpaper.jpeg"),
 }
 
-EXECUTABLE_FILES = {"start.sh", "start.command", "update.py", "onboarding.py"}
+EXECUTABLE_FILES = {
+    "start.sh",
+    "start.command",
+    "update.py",
+    "onboarding.py",
+    "tools/restart_app.sh",
+}
 
 
 def build_headers(token: str) -> dict:
@@ -317,7 +342,9 @@ def main() -> int:
     print(f"Vorher wird automatisch ein Backup erstellt unter:\n▶ {backup_rel}/\n")
     print(
         "Unangetastet bleiben: *.md (role, rules, soul, user, memory, todos, …), "
-        "config.json, tools/, avatar/, projects/."
+        "config.json, avatar/, projects/ sowie eigene Dateien in tools/ "
+        "(die mitgelieferten Standard-Tools in tools/ werden über die Whitelist "
+        "inkl. Backup aktualisiert)."
     )
 
     answer = input("\nUpdate jetzt durchführen? [j/N]: ").strip().lower()
