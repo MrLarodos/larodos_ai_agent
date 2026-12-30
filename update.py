@@ -5,6 +5,7 @@ Lädt nur freigegebene Kern-Dateien (Whitelist) von GitHub herunter,
 legt vorher ein Backup an und lässt alle persönlichen Dateien unangetastet.
 """
 
+import ast
 import datetime
 import getpass
 import json
@@ -28,6 +29,7 @@ USER_AGENT = "larodos-ai-agent-updater"
 WHITELIST_FILES = [
     "app.py",
     "ai_call.py",
+    "onboarding.py",
     "requirements.txt",
     "start.sh",
     "start.bat",
@@ -41,7 +43,7 @@ KEEP_IF_EXISTS = {
     os.path.normpath("app_ui/wallpaper.jpeg"),
 }
 
-EXECUTABLE_FILES = {"start.sh", "start.command", "update.py"}
+EXECUTABLE_FILES = {"start.sh", "start.command", "update.py", "onboarding.py"}
 
 
 def build_headers(token: str) -> dict:
@@ -190,6 +192,37 @@ def check_update_available(timeout: float = 2) -> bool:
         return False
 
 
+def _is_safe_rel(path: str) -> bool:
+    norm = os.path.normpath(path)
+    return not os.path.isabs(norm) and not norm.startswith("..")
+
+
+def read_remote_lists(src_root: str) -> tuple[list, set]:
+    """Liest WHITELIST_FILES/EXECUTABLE_FILES aus der frisch heruntergeladenen update.py (per ast,
+    ohne Code auszuführen) und vereinigt sie mit den lokalen Listen. So greifen neue Dateien
+    bereits im ersten Update-Durchlauf. Bei Fehlern gelten die lokalen Listen."""
+    files = list(WHITELIST_FILES)
+    execs = set(EXECUTABLE_FILES)
+    try:
+        with open(os.path.join(src_root, "update.py"), "r", encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for node in tree.body:
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Name):
+                continue
+            if target.id == "WHITELIST_FILES":
+                for item in ast.literal_eval(node.value):
+                    if isinstance(item, str) and _is_safe_rel(item) and item not in files:
+                        files.append(item)
+            elif target.id == "EXECUTABLE_FILES":
+                execs |= {i for i in ast.literal_eval(node.value) if isinstance(i, str) and _is_safe_rel(i)}
+    except Exception:
+        pass
+    return files, execs
+
+
 def main() -> int:
     force = "--force" in sys.argv
     env_token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -322,9 +355,13 @@ def main() -> int:
             return 1
         src_root = entries[0]
 
-        # 5. Zu kopierende Dateien sammeln
+        # 5. Zu kopierende Dateien sammeln (Whitelist aus der NEUEN update.py berücksichtigen)
+        whitelist, executables = read_remote_lists(src_root)
+        new_entries = [f for f in whitelist if f not in WHITELIST_FILES]
+        if new_entries:
+            print("Neue Dateien in der Whitelist: " + ", ".join(new_entries))
         files_to_copy = []
-        for rel in WHITELIST_FILES:
+        for rel in whitelist:
             src = os.path.join(src_root, rel)
             if os.path.isfile(src):
                 files_to_copy.append(os.path.normpath(rel))
@@ -352,7 +389,7 @@ def main() -> int:
 
         # Ausführbar-Rechte unter Linux/macOS setzen
         if os.name != "nt":
-            for rel in EXECUTABLE_FILES:
+            for rel in executables:
                 dst = os.path.join(BASE_DIR, rel)
                 if os.path.isfile(dst):
                     mode = os.stat(dst).st_mode

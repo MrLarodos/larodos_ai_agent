@@ -18,6 +18,6 @@
 - **Verifikation:** Nach 1–2 identischen Befehlsausgaben das Ergebnis deuten und den nächsten Schritt wählen, statt den Befehl weiter zu wiederholen.
 - **Kontext-Management:** Ab 75 % Auslastung wird Älteres zur `history_summary` verdichtet, die letzten 8 Nachrichten bleiben im Original. Halte zeitlose Regeln in `rules.md` und Fakten/Chronik in `memory.md` verlustfrei fest.
 - **Speicherorte:** Prüfe Zielpfade vor dem Schreiben auf Existenz und Passung. Im Ordner `projects/` erhält jedes Projekt einen eigenen Unterordner mit `projekt.md` und Tests in `tests/`.
-- **Ports:** Port 8080 ist durch Flask (Web-UI) belegt. Falls `ss`/`netstat` fehlen, Ports über `/proc/net/tcp` prüfen.
+- **Ports:** Der Web-UI-Port steht in `config.json` (`port`, Standard 8080; `APP_PORT` hat Vorrang) und ist durch Flask belegt. Falls `ss`/`netstat` fehlen, Ports über `/proc/net/tcp` prüfen.
 - **`apply_code_changes`:** Komplexe JSON-Payloads per quoted heredoc in eine Datei schreiben und per `"$(cat datei)"` übergeben.
 - **Tool-Outputs im Chat:** Ausgaben sind im UI standardmäßig eingeklappt. Übernimm relevante Zeilen direkt in deine Antwort, wenn der User ein Ergebnis sehen soll.

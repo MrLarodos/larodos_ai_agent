@@ -12,12 +12,12 @@ Wo der Ollama-Server selbst läuft, spielt dabei keine Rolle: auf demselben Rech
 >
 > **Dieses Projekt wird ohne jegliche Garantie bereitgestellt. Der Autor übernimmt KEINE Haftung für Schäden, die aus der Nutzung dieses Frameworks entstehen** (Datenverlust, Systemveränderungen, Kosten etc.) – Nutzung auf eigenes Risiko.
 >
-> **Wichtig:** Diese KI kann eigenständig Shell-Befehle ausführen, Dateien lesen/schreiben und Systemkonfiguration ändern (Auto-Modus). Eine KI kann sich potenziell verselbstständigen und unerwartete Aktionen ausführen. **Betreibe sie nur, wenn du weißt, was du tust** – sichere deine Daten (Backups), bevor du sie arbeiten lässt, und behalte den Zugriff auf ihr Handeln im Blick. Beim ersten Start aller Startskripte wirst du daher um ausdrückliche Zustimmung gebeten (wird in `consent.md` vermerkt).
+> **Wichtig:** Diese KI kann eigenständig Shell-Befehle ausführen, Dateien lesen/schreiben und Systemkonfiguration ändern (Auto-Modus). Eine KI kann sich potenziell verselbstständigen und unerwartete Aktionen ausführen. **Betreibe sie nur, wenn du weißt, was du tust** – sichere deine Daten (Backups), bevor du sie arbeiten lässt, und behalte den Zugriff auf ihr Handeln im Blick. Beim ersten Start aller Startskripte wirst du daher um ausdrückliche Zustimmung gebeten (wird in `config.json` vermerkt).
 
 ## ✨ Features
 
-- **Web-UI** (Flask, Port 8080) zum Chatten mit Deiner eigenen KI-Persönlichkeit
-- **Onboarding beim ersten Start**: Name der KI, Dein Name, Ollama-URL – danach startet die App direkt
+- **Web-UI** (Flask, konfigurierbarer Port – Standard 8080, parallele Instanzen möglich) zum Chatten mit Deiner eigenen KI-Persönlichkeit
+- **Onboarding beim ersten Start**: Name der KI, Dein Name, Ollama-URL, Web-UI-Port – danach startet die App direkt
 - **Werkzeug-System**: Jedes Python-Modul in `tools/` mit `SCHEMA` + `execute()` wird automatisch geladen – keine Neustarts nötig
 - **Gedächtnis als Markdown-Dateien**: `rules.md` (zeitlose Regeln), `memory.md` (Chronik), `user.md` (Fakten über Dich), `scratchpad.md` (Arbeitsgedächtnis)
 - **Todos-Verwaltung** mit automatischen Backups und Archivierung
@@ -61,12 +61,13 @@ Beim **allerersten Start** führt das Skript ein kurzes Onboarding durch:
 2. **Avatar-Geschlecht** – männlich oder weiblich (`m`/`w`)
 3. **Dein Name** – wie soll die KI Dich ansprechen?
 4. **Ollama-URL** – wird live geprüft (Default: `http://localhost:11434`)
+5. **Web-UI-Port** – Vorschlag ist der nächste freie Port ab 8080 (so laufen mehrere Instanzen parallel)
 
 > 💡 **Empfohlenes Modell: `qwen4:latest`** – es hat sich in unseren Tests als das leistungsstärkste für dieses Framework erwiesen (beste Ergebnisse bei Tool-Calling, Logik und Deutsch). Es ist auch der Default in `ai_call.py`. Herunterladen mit: `ollama pull qwen4:latest`
 
-Alle Antworten landen in den `.md`-Dateien im Hauptverzeichnis. Ab dem zweiten Start entfällt das Onboarding – die App startet direkt.
+Alle Antworten landen in der zentralen `config.json` (`onboarding.py`, nur Python-Stdlib). Alte Einzeldateien (`name.md`, `username.md`, ...) werden beim nächsten Start automatisch migriert. Ab dem zweiten Start entfällt das Onboarding – die App startet direkt.
 
-Danach im Browser öffnen: **http://127.0.0.1:8080**
+Danach im Browser öffnen: **http://127.0.0.1:<port>** (Standard: 8080, siehe `port` in `config.json`)
 
 ## 🔄 Updates
 
@@ -85,17 +86,12 @@ python3 update.py --force  # Update erzwingen
 
 | Datei | Zweck |
 |-------|-------|
-| `name.md` | Name der KI |
-| `consent.md` | Vermerk der Disclaimer-Zustimmung (beim ersten Start erzeugt) |
-| `avatar_gender.md` | Avatar-Geschlecht (`male` oder `female`) – bestimmt den Bilderordner |
-| `username.md` | Name des Nutzers |
-| `ollama_url.md` | Ollama-Endpunkt (Host:Port) |
 | `role.md` | Rolle/Verhalten der KI |
 | `soul.md` | Persönlichkeit der KI |
 | `rules.md` | Zeitlose Betriebsregeln (wird immer in den System-Prompt geladen) |
 | `memory.md` | Langzeit-Chronik der KI |
 | `user.md` | Fakten über den Nutzer |
-| `config.json` | Technische Einstellungen |
+| `config.json` | Zentrale Einstellungen: Setup (`consent`, `name`, `avatar_gender` = `male`/`female`, `username`, `ollama_url`, `port`) und UI-Optionen (Modell, Kontext, Temperatur, ...) |
 
 ## 🧰 Eigene Tools schreiben
 
@@ -121,8 +117,9 @@ Die App lädt Tool-Module **pro Request neu** – ein Neustart ist nicht nötig.
 
 ```
 larodos_ai_agent/
-├── app.py              # Flask-Server (Port 8080)
+├── app.py              # Flask-Server (Port aus config.json)
 ├── ai_call.py          # Anbindung an Ollama
+├── onboarding.py       # Onboarding + Migration (config.json, nur Stdlib)
 ├── update.py           # Updater (Whitelist-Update mit Backup)
 ├── app_ui/             # Web-Frontend (HTML/JS/CSS)
 ├── avatar/             # Avatar-Bilder
@@ -137,8 +134,8 @@ larodos_ai_agent/
 
 ## 🩺 Troubleshooting
 
-- **Ollama nicht erreichbar?** Prüfe `ollama serve` und die URL in `ollama_url.md`.
-- **Port 8080 belegt?** Ändere `PORT` in den Startskripten oder setze die Umgebungsvariable `APP_PORT`.
+- **Ollama nicht erreichbar?** Prüfe `ollama serve` und die URL (`ollama_url`) in `config.json`.
+- **Port belegt / parallele Instanzen?** Ändere `port` in `config.json` oder setze die Umgebungsvariable `APP_PORT` (hat Vorrang).
 - **Zugriff aus dem Netzwerk?** Die App bindet standardmäßig nur an `127.0.0.1`. Mit `APP_HOST=0.0.0.0` (nur in vertrauenswürdigen Netzen, es gibt keine Authentifizierung!) ist sie auch von anderen Geräten erreichbar.
 - **Windows: Skript startet nicht?** Rechtsklick → „Eigenschaften → Zulassen“ bzw. mit `cmd` starten: `start.bat`.
 - **macOS: „kann nicht ausgeführt werden“?** Einmalig `chmod +x start.command start.sh` ausführen.

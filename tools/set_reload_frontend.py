@@ -13,7 +13,25 @@ Der Frontend-Poll (alle 30s) erkennt das Flag und reloadet nach <sekunden>.
 import sys
 import requests
 
-URLS = ["http://127.0.0.1:8080"]
+import json
+import os
+
+
+def _resolve_port():
+    """Web-UI-Port: APP_PORT-Env > config.json["port"] > 8080."""
+    env = os.environ.get("APP_PORT", "").strip()
+    if env.isdigit():
+        return int(env)
+    try:
+        cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config.json")
+        with open(cfg, "r", encoding="utf-8") as f:
+            return int(json.load(f).get("port", 8080))
+    except Exception:
+        return 8080
+
+
+PORT = _resolve_port()
+URLS = [f"http://127.0.0.1:{PORT}"]
 
 def main():
     if len(sys.argv) != 2:
@@ -35,7 +53,7 @@ def main():
             return
         except Exception:
             continue
-    print("FEHLER: App-Server nicht erreichbar (8080).")
+    print(f"FEHLER: App-Server nicht erreichbar (Port {PORT}).")
     sys.exit(1)
 
 if __name__ == "__main__":
@@ -77,4 +95,4 @@ def execute(args, ctx):
             return f"OK: Frontend reloadet in {d.get('reload')} Sekunden (via {base})."
         except Exception:
             continue
-    return "FEHLER: App-Server nicht erreichbar (8080)."
+    return f"FEHLER: App-Server nicht erreichbar (Port {PORT})."

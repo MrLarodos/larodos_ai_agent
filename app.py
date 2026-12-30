@@ -20,21 +20,53 @@ app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # --- Zentrale App-Konfiguration ---
-def _read_setting(path, default=""):
-    """Liest eine einzelne Einstellung aus einer .md-Datei (erste Nicht-Leerzeile)."""
+# Setup-Keys (vom Onboarding geschrieben) – werden von load_/save_config und /ui_config nie angetastet
+SETUP_KEYS = ("consent", "name", "avatar_gender", "username", "ollama_url", "port")
+
+
+def _read_setup_value(key, default=""):
+    """Liest einen Setup-Wert dynamisch aus config.json (Fallback: default)."""
     try:
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.strip():
-                        return line.strip()
+        with open(os.path.join(BASE_DIR, "config.json"), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        value = data.get(key) if isinstance(data, dict) else None
+        if isinstance(value, str):
+            value = value.strip()
+        if value not in (None, ""):
+            return value
     except Exception:
         pass
     return default
 
+
 def get_user_name():
-    """Liest den Nutzernamen dynamisch aus username.md (Fallback: 'User')."""
-    return _read_setting(os.path.join(BASE_DIR, "username.md"), "User")
+    """Liest den Nutzernamen dynamisch aus config.json (Fallback: 'User')."""
+    return str(_read_setup_value("username", "User"))
+
+
+def get_avatar_name():
+    """Liest den Avatar-Namen dynamisch aus config.json (Fallback: 'KI')."""
+    return str(_read_setup_value("name", "KI"))
+
+
+def get_avatar_gender():
+    """Liest das Avatar-Geschlecht aus config.json ('male'/'female', Fallback: 'male')."""
+    gender = str(_read_setup_value("avatar_gender", "male")).strip().lower()
+    return gender if gender in ("male", "female") else "male"
+
+
+def get_web_port():
+    """Web-UI-Port: APP_PORT-Env > config.json['port'] > 8080."""
+    env = os.environ.get("APP_PORT", "").strip()
+    if env:
+        try:
+            return int(env)
+        except ValueError:
+            pass
+    try:
+        return int(_read_setup_value("port", 8080))
+    except (TypeError, ValueError):
+        return 8080
 
 
 TODO_DELAY_MS = 30000          # Pause nach abgeschlossenem Todo (30 Sekunden)
@@ -111,21 +143,43 @@ DEFAULT_CONFIG = {
 }
 
 
-def load_config():
-    """Lädt config.json und ergänzt fehlende Keys mit DEFAULT_CONFIG."""
+def _read_config_file():
+    """Liest config.json roh. Gibt (dict, ok) zurück; ok=False bei unlesbarer/defekter Datei."""
     try:
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
             loaded = json.load(f)
-        if not isinstance(loaded, dict):
-            loaded = {}
+        if isinstance(loaded, dict):
+            return loaded, True
+        return {}, False
+    except FileNotFoundError:
+        return {}, True
     except Exception:
-        loaded = {}
+        return {}, False
+
+
+def load_config():
+    """Lädt config.json (UI- und Setup-Keys) und ergänzt fehlende UI-Keys mit DEFAULT_CONFIG."""
+    loaded, _ = _read_config_file()
     return {**DEFAULT_CONFIG, **loaded}
 
 
 def save_config(cfg):
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
+    """Speichert config.json. Setup-Keys und unbekannte Keys auf der Platte bleiben erhalten:
+    Es wird immer der aktuelle Dateiinhalt gelesen und nur mit cfg überlagert; Setup-Keys
+    aus der Datei haben dabei Vorrang."""
+    on_disk, ok = _read_config_file()
+    if not ok:
+        raise OSError("config.json ist unlesbar/defekt – Speichern abgebrochen, um Setup-Keys nicht zu verlieren.")
+    merged = {**on_disk, **{k: v for k, v in cfg.items() if k not in SETUP_KEYS}}
+    for key in SETUP_KEYS:
+        if key in on_disk:
+            merged[key] = on_disk[key]
+        elif key in cfg:
+            merged[key] = cfg[key]
+    tmp_path = CONFIG_FILE + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(merged, f, indent=2, ensure_ascii=False)
+    os.replace(tmp_path, CONFIG_FILE)
 
 
 def log_auto(msg):
@@ -245,10 +299,8 @@ def load_avatar_states():
 def get_avatar_context():
     states = load_avatar_states()
     states_list = "\n".join([f"- {state}: {desc}" for state, desc in states.items()])
-    gender = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "avatar_gender.md"), "male").strip().lower()
-    if gender not in ("male", "female"):
-        gender = "male"
-    return f"""Bilder liegen im Ordner 'avatar/avatar_{gender}/<zustand>.png' (je nach Auswahl in avatar_gender.md gibt es die Unterordner 'avatar/avatar_male/' und 'avatar/avatar_female/'; aktuell aktiv: {gender}).
+    gender = get_avatar_gender()
+    return f"""Bilder liegen im Ordner 'avatar/avatar_{gender}/<zustand>.png' (je nach Auswahl bei der Einrichtung gibt es die Unterordner 'avatar/avatar_male/' und 'avatar/avatar_female/'; aktuell aktiv: {gender}).
 Wähle für jede deiner Antworten stets genau einen passenden Zustand aus dieser Liste:
 {states_list}
 
@@ -318,7 +370,7 @@ def get_memory_block(filepath="memory.md", max_entries=MEMORY_MAX_ENTRIES,
 
 def get_system_prompt(use_cmd, use_web, summary=""):
     user_name = get_user_name()
-    avatar_name = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "name.md"), "KI")
+    avatar_name = get_avatar_name()
     soul_content = read_file("soul.md")
     role_content = read_file("role.md")
     rules_content = read_file("rules.md")
@@ -350,7 +402,7 @@ def get_system_prompt(use_cmd, use_web, summary=""):
 """
 
     return f"""
---- DEIN NAME (name.md) ---
+--- DEIN NAME ---
 {avatar_name}
 
 --- DEINE ROLLE (role.md) ---
@@ -501,7 +553,7 @@ def serve_app_js():
 
 def ui_template_context():
     """Gemeinsame Template-Kontextdaten für ui.html und app.js."""
-    avatar_name = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "name.md"), "KI")
+    avatar_name = get_avatar_name()
     ai_cfg = call_ai("config")
     return {
         "avatar_name": avatar_name,
@@ -547,9 +599,7 @@ def get_avatar(filename):
         else:
             state_name = "neutral"
             filename = "neutral.png"
-    gender = _read_setting(os.path.join(os.path.dirname(os.path.abspath(__file__)), "avatar_gender.md"), "male").strip().lower()
-    if gender not in ("male", "female"):
-        gender = "male"
+    gender = get_avatar_gender()
     return send_from_directory(os.path.join(AVATAR_DIR, f"avatar_{gender}"), filename)
 
 
@@ -1257,7 +1307,7 @@ def print_banner(host, port):
 if __name__ == '__main__':
     default_host = '0.0.0.0' if os.path.exists('/.dockerenv') else '127.0.0.1'
     host = os.environ.get('APP_HOST', default_host)
-    port = int(os.environ.get('APP_PORT', 8080))
+    port = get_web_port()
     # Ruhiges Terminal: Flask-Banner aus, Werkzeug-Zugriffslogs nur bei Fehlern
     flask.cli.show_server_banner = lambda *args, **kwargs: None
     logging.getLogger("werkzeug").setLevel(logging.ERROR)

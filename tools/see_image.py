@@ -14,20 +14,22 @@ Aufruf:
   python3 see_image.py "<bild_pfad>" [eigene Frage]
   python3 see_image.py "<bild_pfad>" --model gemma4:12b "Beschreibe das Bild"
 """
-import sys, os, base64, requests
+import sys, os, json, base64, requests
 
 def _read_url_setting():
-    """Liest die Ollama-URL aus ollama_url.md (falls gefüllt), sonst Umgebungsvariable/Default."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ollama_url.md")
+    """Ollama-URL: OLLAMA_URL-Env > config.json["ollama_url"] > Default."""
+    env = os.environ.get("OLLAMA_URL", "").strip()
+    if env:
+        return env.rstrip("/")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "config.json")
     try:
-        if os.path.exists(path):
-            with open(path, "r", encoding="utf-8") as f:
-                for line in f:
-                    if line.strip():
-                        return line.strip().rstrip("/")
+        with open(path, "r", encoding="utf-8") as f:
+            value = json.load(f).get("ollama_url")
+        if isinstance(value, str) and value.strip():
+            return value.strip().rstrip("/")
     except Exception:
         pass
-    return os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    return "http://localhost:11434"
 
 
 OLLAMA_URL = _read_url_setting()

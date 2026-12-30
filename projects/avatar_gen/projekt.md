@@ -37,8 +37,8 @@ die das Framework für die visuelle Rückmeldung der KI nutzt.
   an die eigene Umgebung anpassen
 - Die `STATE_PROMPTS`-Prompts (pro Zustand ein Prompt) frei anpassen –
   sie beschreiben Mimik, Kopfhaltung, Handgesten und Symbol-Props
-- Das Framework erwartet die fertigen Bilder je nach Auswahl im Start-Skript
-  (gespeichert in `avatar_gender.md`) als `avatar/avatar_male/<zustand>.png`
+- Das Framework erwartet die fertigen Bilder je nach Auswahl im Onboarding
+  (gespeichert als `avatar_gender` in `config.json`) als `avatar/avatar_male/<zustand>.png`
   oder `avatar/avatar_female/<zustand>.png` und zeigt sie passend zum
   aktuellen Zustand der KI an
 - Neu generierte Bilder landen im Ausgabe-Ordner `projects/avatar_gen/avatar/`
