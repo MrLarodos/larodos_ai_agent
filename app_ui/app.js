@@ -247,20 +247,40 @@
         taskInput.placeholder = `Gib ${AVATAR_NAME} einen Auftrag... (Dateien per Drag & Drop oder Copy/Paste einfügen)`;
     }
     updateTaskPlaceholder();
+    // Unsichtbarer Mess-Klon: Das echte Textfeld wird nie auf 0px gesetzt,
+    // dadurch sackt das Layout (und der Chat-Verlauf) nie kurz zusammen.
+    const taskMirror = document.createElement('textarea');
+    taskMirror.setAttribute('aria-hidden', 'true');
+    taskMirror.tabIndex = -1;
+    taskMirror.readOnly = true;
+    taskMirror.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden;pointer-events:none;height:0;max-height:none;min-height:0;margin:0;overflow:hidden;';
+    document.body.appendChild(taskMirror);
+    function measureTaskHeight() {
+        const cs = getComputedStyle(taskInput);
+        taskMirror.style.width = taskInput.offsetWidth + 'px';
+        taskMirror.style.font = cs.font;
+        taskMirror.style.lineHeight = cs.lineHeight;
+        taskMirror.style.padding = cs.padding;
+        taskMirror.style.letterSpacing = cs.letterSpacing;
+        taskMirror.value = taskInput.value;
+        return taskMirror.scrollHeight;
+    }
+    function setTaskHeight(h, overflow) {
+        const hPx = h + 'px';
+        const stick = stickToBottom;
+        let changed = false;
+        if (taskInput.style.height !== hPx) { taskInput.style.height = hPx; changed = true; }
+        if (taskInput.style.overflowY !== overflow) taskInput.style.overflowY = overflow;
+        // Chat-Höhe hat sich geändert: unten klebenden Chat unten halten
+        if (changed && stick) autoScroll();
+    }
     function autoGrowTask() {
-        const currentH = taskInput.offsetHeight;
-        if (currentH <= TASK_MIN_H && taskInput.scrollHeight <= currentH) {
-            return;
-        }
-        taskInput.style.height = '0px';
-        const needed = taskInput.scrollHeight;
+        const needed = measureTaskHeight();
         const h = Math.max(TASK_MIN_H, Math.min(needed, TASK_MAX_H));
-        taskInput.style.height = h + 'px';
-        taskInput.style.overflowY = needed > TASK_MAX_H ? 'auto' : 'hidden';
+        setTaskHeight(h, needed > TASK_MAX_H ? 'auto' : 'hidden');
     }
     function resetTaskHeight() {
-        taskInput.style.height = TASK_MIN_H + 'px';
-        taskInput.style.overflowY = 'hidden';
+        setTaskHeight(TASK_MIN_H, 'hidden');
     }
 
     let currentController = null;
