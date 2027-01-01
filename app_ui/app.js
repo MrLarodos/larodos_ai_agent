@@ -1229,17 +1229,43 @@
         ['$\\downarrow$', '↓'],      ['$\\Downarrow$', '⇓']
     ];
 
+    function escapeRegex(str) {
+        return str.replace(/[.*+?^${}()|[\]\\\/-]/g, '\\$&');
+    }
+
+    // Einmalig kompilierte Regex-Eintraege (Reihenfolge wie in SMILEY_MAP).
+    // Lookbehind/Lookahead verbrauchen keine Zeichen, daher werden auch Smileys
+    // erkannt, die nur durch ein einzelnes Leerzeichen getrennt sind (":) :)").
+    // live:   Smiley nur zwischen (Zeilenanfang|Whitespace) und Whitespace
+    // render: Smiley nur zwischen (Zeilenanfang|Whitespace) und (Zeilenende|Whitespace|Satzzeichen)
+    const SMILEY_REGEXES = SMILEY_MAP.map(([ascii, emoji]) => {
+        const esc = escapeRegex(ascii);
+        return {
+            emoji,
+            live: new RegExp('(?<=^|\\s)' + esc + '(?=\\s)', 'g'),
+            render: new RegExp('(?<=^|\\s)' + esc + '(?=$|\\s|[.,!?;:])', 'g')
+        };
+    });
+
     function replaceSmileys() {
         const ta = document.getElementById('task');
         if (!ta) return;
         let val = ta.value;
-        for (const [ascii, emoji] of SMILEY_MAP) {
-            if (val.includes(ascii)) {
-                val = val.split(ascii).join(emoji);
-            }
+        let pos = ta.selectionStart;
+        for (const entry of SMILEY_REGEXES) {
+            val = val.replace(entry.live, (match, offset) => {
+                const start = offset;                          // Beginn des Smileys
+                const end = offset + match.length;             // Ende des Smileys
+                const delta = entry.emoji.length - match.length;
+                if (pos >= end) {
+                    pos += delta;
+                } else if (pos > start) {
+                    pos = start + entry.emoji.length;
+                }
+                return entry.emoji;
+            });
         }
         if (val !== ta.value) {
-            const pos = ta.selectionStart;
             ta.value = val;
             ta.setSelectionRange(pos, pos);
         }
@@ -1421,10 +1447,8 @@
                 safeText = safeText.split(ascii).join(replacement);
             }
         }
-        for (const [ascii, emoji] of SMILEY_MAP) {
-            if (safeText.includes(ascii)) {
-                safeText = safeText.split(ascii).join(emoji);
-            }
+        for (const entry of SMILEY_REGEXES) {
+            safeText = safeText.replace(entry.render, entry.emoji);
         }
 
         // Punkt vor " Emoji" entfernen (Auslassungspunkte "..." bleiben erhalten)
