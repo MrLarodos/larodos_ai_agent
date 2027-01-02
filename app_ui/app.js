@@ -978,38 +978,53 @@
         });
     }
 
-    // --- Verbindungsfehler-Recovery: bei App-Restart die KI informieren, damit sie weiterläuft ---
+    // --- Verbindungsabbruch-Recovery: 3 Versuche im 10-Sekunden-Takt gegen /models ---
+    const CONN_RECOVERY_MAX_ATTEMPTS = 3;
+    const CONN_RECOVERY_INTERVAL_MS = 10000;
     let connErrorRecoveryActive = false;
     function scheduleConnectionErrorRecovery() {
         if (connErrorRecoveryActive) return;
         Sound.connLost();
         connErrorRecoveryActive = true;
-        setTimeout(pollAppRecovery, 1000);
+        appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🔌 Verbindung zum Server unterbrochen – prüfe alle ${CONN_RECOVERY_INTERVAL_MS / 1000} Sekunden (max. ${CONN_RECOVERY_MAX_ATTEMPTS} Versuche) …</div></div>`);
+        setTimeout(() => pollAppRecovery(1), CONN_RECOVERY_INTERVAL_MS);
     }
     function pollAppRecovery(attempt) {
-        attempt = attempt || 0;
-        const MAX_ATTEMPTS = 20;
+        attempt = attempt || 1;
         fetch("/models").then(r => {
+            if (!r.ok) throw new Error("HTTP " + r.status);
             connErrorRecoveryActive = false;
             Sound.connBack();
-            appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🔄 App-Neustart erkannt – Verbindung wiederhergestellt.</div></div>`);
+            appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🔄 Verbindung wiederhergestellt (Versuch ${attempt}/${CONN_RECOVERY_MAX_ATTEMPTS}) – KI wird automatisch wieder angestoßen.</div></div>`);
+            const msg = "AUTO-MODUS: Temporärer Verbindungsabbruch zum Server erkannt – dein letzter Schritt wurde unterbrochen. Die Verbindung steht wieder. Prüfe kurz den aktuellen Stand und mach genau an der letzten Stelle sauber weiter, ohne bereits erledigte Schritte unnötig zu wiederholen.";
+            if (isGenerating) {
+                queuedMessages.push({text: msg, files: [], auto: true});
+            } else {
+                runTask(true, msg, [], null);
+            }
         }).catch(() => {
-            if (attempt < MAX_ATTEMPTS) {
-                setTimeout(() => pollAppRecovery(attempt + 1), 2000);
+            if (attempt < CONN_RECOVERY_MAX_ATTEMPTS) {
+                setTimeout(() => pollAppRecovery(attempt + 1), CONN_RECOVERY_INTERVAL_MS);
             } else {
                 connErrorRecoveryActive = false;
-                appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">⚠️ App bleibt nicht erreichbar – keine Verbindungsmeldung gesendet.</div></div>`);
+                Sound.error();
+                appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">❌ Server nach ${CONN_RECOVERY_MAX_ATTEMPTS} Versuchen nicht erreichbar – endgültiger Abbruch. Es erfolgt kein automatischer Weiterlauf; bitte Server prüfen und manuell neu starten.</div></div>`);
             }
         });
     }
-    function notifyAIConnectionError() {
-        const msg = "AUTO-MODUS: Verbindungsfehler (Frontend / App) – temporärer Abbruch durch App-Neustart erkannt. Bitte weitermachen.";
-        Sound.error();
-        if (autoMode) {
-            runTask(true, msg, [], null);
-        } else {
-            queuedMessages.push({text: msg, files: [], auto: true});
+
+    // --- Loop-Retry-Begrenzung (Tool-Loop & Denk-/Text-Loop): max. 3 Retrys pro Auftrag ---
+    const MAX_LOOP_RETRIES = 3;
+    let loopRetryCount = 0;
+    function handleLoopRetry(systemHtml, buildMsg) {
+        Sound.loopAlarm();
+        if (loopRetryCount >= MAX_LOOP_RETRIES) {
+            appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">❌ Endgültiger Abbruch: Auch nach ${MAX_LOOP_RETRIES} automatischen Neustart-Versuchen steckt die KI weiterhin in einer Schleife fest. Bitte prüfe den Auftrag und gib neue Anweisungen.</div></div>`);
+            return;
         }
+        loopRetryCount++;
+        appendHTML(systemHtml);
+        queuedMessages.push({text: buildMsg(loopRetryCount), files: [], auto: true});
     }
 
     function getMaxSteps() {
@@ -1128,6 +1143,7 @@
             currentController && currentController.abort();
         } else {
             Sound.send();
+            replaceSmileys(true);
             runTask(false);
         }
     }
@@ -1243,17 +1259,19 @@
         return {
             emoji,
             live: new RegExp('(?<=^|\\s)' + esc + '(?=\\s)', 'g'),
+            send: new RegExp('(?<=^|\\s)' + esc + '(?=\\s|$)', 'g'),
             render: new RegExp('(?<=^|\\s)' + esc + '(?=$|\\s|[.,!?;:])', 'g')
         };
     });
 
-    function replaceSmileys() {
+    // atEnd=true (beim Absenden): Smileys direkt am Textende werden ebenfalls ersetzt.
+    function replaceSmileys(atEnd = false) {
         const ta = document.getElementById('task');
         if (!ta) return;
         let val = ta.value;
         let pos = ta.selectionStart;
         for (const entry of SMILEY_REGEXES) {
-            val = val.replace(entry.live, (match, offset) => {
+            val = val.replace(atEnd ? entry.send : entry.live, (match, offset) => {
                 const start = offset;                          // Beginn des Smileys
                 const end = offset + match.length;             // Ende des Smileys
                 const delta = entry.emoji.length - match.length;
@@ -1286,6 +1304,7 @@
     function handleKeyPress(e) {
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
+            replaceSmileys(true);
             if (!isGenerating) {
                 runTask(false);
             } else {
@@ -1504,6 +1523,7 @@
         // Bei manueller Nachricht Delay auf Todo-Intervall zurücksetzen (kein 5-Min.-Warten nach Freizeit-Modus)
         if (!autoMsg) {
             autoDelay = TODO_DELAY_MS;
+            loopRetryCount = 0; // neuer manueller Auftrag -> Retry-Zähler zurücksetzen
         }
 
         const visibleText = displayLabel !== null ? displayLabel : task;
@@ -1553,6 +1573,7 @@
         let aiThinkingDone = false;
         let aiToolStatus = '';
         let aiToolStatusActive = false;
+        let loopEventSeen = false;
 
         const stripAvatarTag = (s) => s.replace(/\[avatar:[a-zA-Z0-9_.-]+\]\s*/g, '');
 
@@ -1771,12 +1792,21 @@
                         updateCurrentNode();
 
                     } else if (data.type === 'loop_detected') {
-                        Sound.loopAlarm();
+                        loopEventSeen = true;
                         const count = data.count || 3;
                         const tools = data.tools || 'Tool';
-                        appendHTML(`<div class="msg-wrapper system-wrapper"><div class="msg system">🔁 Loop-Detection: ${count}x identischer Tool-Call (${escapeHtml(tools)}) – Vorgang gestoppt, Autobot greift ein.</div></div>`);
-                        const loopMsg = `AUTO-MODUS: Loop Detection Alarm – du hast ${count}x hintereinander exakt denselben Tool-Call (${tools}) mit identischen Parametern ausgeführt und steckst in einer Schleife fest. Wiederhole diesen Aufruf NICHT noch einmal. Analysiere kurz, warum du nicht weiterkommst, und wähle einen anderen Weg oder beende die Aufgabe sauber.`;
-                        queuedMessages.push({text: loopMsg, files: [], auto: true});
+                        handleLoopRetry(
+                            `<div class="msg-wrapper system-wrapper"><div class="msg system">🔁 Loop-Detection: ${count}x identischer Tool-Call (${escapeHtml(tools)}) – Vorgang gestoppt, Autobot greift ein (Versuch ${loopRetryCount + 1}/${MAX_LOOP_RETRIES}).</div></div>`,
+                            (attempt) => `AUTO-MODUS: Loop-Detection (Versuch ${attempt}/${MAX_LOOP_RETRIES}) – du hast ${count}x hintereinander denselben Tool-Call (${tools}) mit identischen Parametern ausgeführt. Dieser Weg funktioniert so nicht. Wiederhole diesen Aufruf NICHT noch einmal. Geh die gesamte Kette jetzt einmal schrittweise von vorne bis hinten durch, prüfe die Ursache, verwirf ggf. deine bisherige Annahme oder nutze ein anderes Tool – oder brich sauber ab und erkläre dem User kurz, woran du gerade hängst.`
+                        );
+
+                    } else if (data.type === 'repetition_loop') {
+                        loopEventSeen = true;
+                        const srcLabel = data.source === 'content' ? 'Text' : 'Denken';
+                        handleLoopRetry(
+                            `<div class="msg-wrapper system-wrapper"><div class="msg system">🔁 Endlosschleife im ${srcLabel} erkannt (Textblock mehrfach wörtlich wiederholt) – Vorgang abgebrochen, Versuch verworfen (Versuch ${loopRetryCount + 1}/${MAX_LOOP_RETRIES}).</div></div>`,
+                            (attempt) => `AUTO-MODUS: Endlosschleife im Denken/Text erkannt und abgebrochen (Versuch ${attempt}/${MAX_LOOP_RETRIES}) – du hast dich im Kreis gedreht und denselben Gedankengang mehrfach wortwörtlich wiederholt. Dein abgebrochener Versuch wurde verworfen. Denke jetzt extrem kurz und direkt (maximal wenige Sätze), grübele nicht weiter über Widersprüche nach, sondern mach genau EINEN konkreten nächsten Schritt (Tool ausführen oder dem User ehrlich melden, was unklar ist).`
+                        );
 
                     } else if (data.type === 'system') {
                         appendHTML(data.html);
@@ -1824,6 +1854,7 @@
                     }
                 }
             }
+            if (!loopEventSeen) loopRetryCount = 0; // erfolgreicher Abschluss ohne Loop
         } catch (err) {
             if (err.name === 'AbortError') {
                 if (currentMsgNode && !stripAvatarTag(aiBuffer).trim()) {

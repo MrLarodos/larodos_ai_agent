@@ -1056,6 +1056,7 @@ def run():
                 full_thinking = ""
                 assembled_tool_calls = []
                 had_error = False
+                repetition_aborted = False
                 turn_prompt_tokens = 0
                 turn_eval_tokens = 0
 
@@ -1079,6 +1080,14 @@ def run():
                         had_error = True
                         err_msg = html.escape(event.get("message", "Unbekannter API Fehler."))
                         yield json.dumps({"type": "system", "html": f'<div class="msg-wrapper system-wrapper"><div class="msg system">{err_msg}</div></div>'}) + "\n"
+                        break
+                    elif ev_type == "repetition_loop":
+                        repetition_source = event.get("source", "thinking")
+                        source_label = "Denken" if repetition_source == "thinking" else "Text"
+                        log_auto(f"Repetitions-Loop im {source_label} erkannt – Stream abgebrochen, Versuch verworfen (nicht in Verlauf gespeichert).")
+                        yield json.dumps({"type": "msg_status", "text": "🔁 Endlosschleife erkannt – abgebrochen", "active": False}) + "\n"
+                        yield json.dumps({"type": "repetition_loop", "source": repetition_source}) + "\n"
+                        repetition_aborted = True
                         break
                     elif ev_type == "started":
                         yield json.dumps({"type": "start_msg", "step": step, "max_steps": max_steps if max_steps_enabled else None}) + "\n"
@@ -1116,6 +1125,10 @@ def run():
                             }) + "\n"
 
                 if had_error:
+                    break
+
+                if repetition_aborted:
+                    loop_aborted = True
                     break
 
                 # Innerhalb des laufenden Auftrags bleibt thinking in 'messages' erhalten (kein Fadenverlust bei Tool-Schleifen).

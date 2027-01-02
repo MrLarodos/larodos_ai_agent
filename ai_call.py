@@ -38,6 +38,28 @@ MAX_RETRY_AFTER = 120
 
 THINKING_FALLBACK_KEYWORDS = ("qwen", "gemma", "deepseek", "think", "reason")
 
+# --- Repetitions-Loop-Erkennung (Thinking / Content) ---
+REPEAT_MIN_BLOCK = 150        # Mindestlänge eines sich wiederholenden Blocks (Zeichen)
+REPEAT_MAX_BLOCK = 2500       # Maximale Länge eines sich wiederholenden Blocks (Zeichen)
+REPEAT_COUNT = 3              # So oft muss der Block direkt hintereinander vorkommen
+REPEAT_WINDOW = 8000          # Es werden nur die letzten N Zeichen geprüft
+REPEAT_CHECK_INTERVAL = 200   # Prüfung erst nach je ~N neuen Zeichen
+
+
+def _detect_repetition(text, min_len=REPEAT_MIN_BLOCK, max_len=REPEAT_MAX_BLOCK,
+                       repeats=REPEAT_COUNT, window=REPEAT_WINDOW):
+    """True, wenn das Ende von text aus einem Block (min_len..max_len Zeichen) besteht,
+    der `repeats`x direkt hintereinander exakt wiederholt wurde."""
+    tail = text[-window:] if len(text) > window else text
+    n = len(tail)
+    for p in range(min_len, min(max_len, n // repeats) + 1):
+        if tail[n - 1] != tail[n - 1 - p]:
+            continue
+        block = tail[n - p:]
+        if all(tail[n - (i + 1) * p:n - i * p] == block for i in range(1, repeats)):
+            return True
+    return False
+
 
 def _get_retry_delay(response, default_delay):
     """Liest optionalen Retry-After-Header (Sekunden), sonst Fallback auf default_delay."""
@@ -220,6 +242,8 @@ def _stream_chat(
                 eval_count = 0
                 eval_duration_s = None
                 prompt_eval_count = 0
+                checked_thinking_len = 0
+                checked_content_len = 0
 
                 for line in r.iter_lines():
                     if not line:
@@ -232,11 +256,21 @@ def _stream_chat(
                         if thinking_chunk:
                             full_thinking += thinking_chunk
                             yield {"type": "thinking", "text": thinking_chunk}
+                            if len(full_thinking) - checked_thinking_len >= REPEAT_CHECK_INTERVAL:
+                                checked_thinking_len = len(full_thinking)
+                                if _detect_repetition(full_thinking):
+                                    yield {"type": "repetition_loop", "source": "thinking"}
+                                    return  # verlässt den with-Block -> Verbindung wird geschlossen
 
                         text = msg.get("content", "")
                         if text:
                             full_content += text
                             yield {"type": "token", "text": text}
+                            if len(full_content) - checked_content_len >= REPEAT_CHECK_INTERVAL:
+                                checked_content_len = len(full_content)
+                                if _detect_repetition(full_content):
+                                    yield {"type": "repetition_loop", "source": "content"}
+                                    return  # verlässt den with-Block -> Verbindung wird geschlossen
 
                         if thinking_chunk or text:
                             now = time.perf_counter()
